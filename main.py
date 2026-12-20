@@ -13,6 +13,7 @@ import pygame
 
 from animation_system import AnimationLibrary
 from camera import Camera
+from colorblind import apply_colorblind_filter
 from combat import apply_enemy_separation_fast
 from gpu_presenter import GPUPresenter
 from data_tables import (
@@ -3908,6 +3909,11 @@ class DeadSectorGame:
                     self.canvas, self.assets, self.score, self.high_score,
                     self.new_best, self.wave_num, self.meta.stats, self.mouse_virt,
                 )
+
+        # Apply optional colorblind filter across entire finished 480x270 frame (0 cost when 'none')
+        cb_mode = str(self.save.settings.get("colorblind_mode", "none"))
+        if cb_mode != "none":
+            apply_colorblind_filter(self.canvas, cb_mode)
 
         # Present 480x270 canvas via optional ModernGL shaders or nearest-neighbor SW fallback!
         self._update_letterbox()
