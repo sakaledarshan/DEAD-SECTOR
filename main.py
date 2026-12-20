@@ -98,6 +98,7 @@ from entities import (
     resolve_player_enemy_collisions,
 )
 from hud import (
+    draw_boss_edge_indicators,
     draw_boss_health_bar,
     draw_boss_intro_banner,
     draw_boss_title_card,
@@ -107,6 +108,7 @@ from hud import (
     draw_hud,
     draw_pause_overlay,
     draw_title_screen,
+    draw_tutorial_hint,
     draw_wave_clear,
     draw_wave_start_banner,
 )
@@ -121,6 +123,7 @@ from settings import (
     COLOR_CYAN,
     COLOR_GOLD,
     COLOR_GRAY,
+    COLOR_GREEN,
     COLOR_ORANGE,
     COLOR_RED_BRIGHT,
     COLOR_WHITE,
@@ -235,6 +238,7 @@ class DeadSectorGame:
         self._wave_damage_taken: int = 0
         self._wave_start_time: float = 0.0
         self.wave_clear_bonus_txt: str = ""
+        self._heartbeat_cd: float = 0.0
         self.show_debug: bool = False
         self.show_level_debug: bool = False
         self.pressure_points: list[tuple[float, float]] = []
@@ -578,7 +582,7 @@ class DeadSectorGame:
             idx = modes.index(cur) if cur in modes else 0
             st["colorblind_mode"] = modes[(idx + delta) % len(modes)]
         elif key == "crt":
-            self.presenter.crt = not self.presenter.crt
+            self.presenter.settings.crt_scanlines = not self.presenter.settings.crt_scanlines
         persist_save_data(self.save)
         self.audio.play("ui_hover", 0.7)
 
@@ -2364,8 +2368,19 @@ class DeadSectorGame:
             if self._step_text(ft, dt)
         ]
 
+        if p.hp <= 2 and p.hp > 0:
+            self._heartbeat_cd -= dt
+            if self._heartbeat_cd <= 0.0:
+                self._heartbeat_cd = 0.95
+                self.audio.play("heartbeat", 0.55)
+        else:
+            self._heartbeat_cd = 0.0
+
         # Wave clear check!
         if not self.spawn_queue and not self.enemies:
+            if self.save.settings.get("show_hints", True):
+                self.save.settings["show_hints"] = False
+                persist_save_data(self.save)
             self.audio.play("wave_clear", 0.85)
             # Partial wave-clear heal (+1 extra right before a boss wave!)
             heal_amt = max(1, round(p.max_hp * 0.25)) + (1 if self.wave_num % 3 == 2 else 0)
@@ -3448,7 +3463,10 @@ class DeadSectorGame:
 
         # Floating damage / score texts (drawn crisp above lighting!)
         f_ft = self.assets.get_font(8)
+        show_nums = bool(self.save.settings.get("damage_numbers", True))
         for ft in self.texts:
+            if (not show_nums) and (ft.text.startswith(("+", "-", "CRIT ")) and any(c.isdigit() for c in ft.text)):
+                continue
             sx, sy = int(ft.x - cx), int(ft.y - cy)
             sh = f_ft.render(ft.text, False, OUTLINE)
             img = f_ft.render(ft.text, False, ft.color)
@@ -3626,6 +3644,16 @@ class DeadSectorGame:
             spr = self.assets.enemy_extras["riot_cop_unmasked"]
         else:
             spr = self.assets.enemy_anims[e.kind][frame_idx]
+            if e.burn_timer > 0 or e.freeze_timer > 0 or e.poison_timer > 0 or e.shock_timer > 0:
+                spr = spr.copy()
+                if e.freeze_timer > 0:
+                    spr.fill((128, 224, 255, 255), special_flags=pygame.BLEND_RGB_MULT)
+                elif e.burn_timer > 0:
+                    spr.fill((255, 168, 96, 255), special_flags=pygame.BLEND_RGB_MULT)
+                elif e.poison_timer > 0:
+                    spr.fill((162, 248, 128, 255), special_flags=pygame.BLEND_RGB_MULT)
+                elif e.shock_timer > 0:
+                    spr.fill((168, 244, 255, 255), special_flags=pygame.BLEND_RGB_MULT)
 
         if e.kind in (
             "gator", "boss_bonejaw", "scorpion", "street_dog", "lab_rat", "sewer_rat",
@@ -3775,7 +3803,7 @@ class DeadSectorGame:
                 self.canvas.blit(ls, (rect.centerx - ls.get_width() // 2, rect.y + 4))
         elif self.state == STATE_OPTIONS:
             self.options_actions, self.options_back_rect = draw_options_screen(
-                self.canvas, self.assets, self.save.settings, self.presenter.crt, self.mouse_virt
+                self.canvas, self.assets, self.save.settings, self.presenter.settings.crt_scanlines, self.mouse_virt
             )
         elif self.state == STATE_VICTORY:
             self.victory_cont_rect, self.victory_title_rect = draw_victory_screen(
@@ -3812,6 +3840,9 @@ class DeadSectorGame:
                 active_bosses = [e for e in self.enemies if not e.dead and e.spec.boss]
                 if active_bosses:
                     draw_boss_health_bar(self.canvas, self.assets, active_bosses)
+                    draw_boss_edge_indicators(self.canvas, active_bosses, self.cam_x, self.cam_y)
+                if self.wave_num == 1 and self.save.settings.get("show_hints", True):
+                    draw_tutorial_hint(self.canvas, "WASD MOVE | SHIFT DASH | R RELOAD | G GRENADE | E MINE | T TURRET")
                 if self.boss_intro_timer > 0:
                     prog = 1.0 - (self.boss_intro_timer / 1.2)
                     draw_boss_intro_banner(self.canvas, self.assets, self.boss_intro_name, prog)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pygame
 
 from assets_gen import AssetBank
@@ -111,6 +113,10 @@ _PX_FONT: dict[str, tuple[str, ...]] = {
     "-": ("000", "000", "111", "000", "000"),
     "+": ("000", "010", "111", "010", "000"),
     "/": ("001", "001", "010", "100", "100"),
+    "%": ("1001", "0010", "0100", "1001", "0000"),
+    "$": ("010", "111", "110", "011", "111"),
+    "?": ("110", "001", "010", "000", "010"),
+    "*": ("000", "101", "010", "101", "000"),
     "|": ("1", "1", "1", "1", "1"),
     "&": ("0110", "1001", "0110", "1010", "0101"),
     "!": ("1", "1", "1", "0", "1"),
@@ -415,6 +421,29 @@ _CATEGORY_TAG: dict[str, str] = {
 }
 
 
+def _draw_perk_icon(surf: pygame.Surface, cx: int, cy: int, cat: str, color: tuple[int, int, int]) -> None:
+    """Crisp procedural 14x14 pixel-art icon badge for each perk category."""
+    pygame.draw.rect(surf, OUTLINE, (cx - 8, cy - 8, 16, 16))
+    pygame.draw.rect(surf, (24, 28, 40), (cx - 7, cy - 7, 14, 14))
+    pygame.draw.rect(surf, color, (cx - 7, cy - 7, 14, 14), 1)
+    if cat == "OFFENSE":
+        pygame.draw.line(surf, color, (cx - 4, cy + 4), (cx + 4, cy - 4), 2)
+        pygame.draw.circle(surf, COLOR_WHITE, (cx + 3, cy - 3), 2)
+    elif cat == "DEFENSE":
+        pygame.draw.polygon(surf, color, [(cx, cy - 5), (cx + 4, cy - 3), (cx + 3, cy + 2), (cx, cy + 5), (cx - 3, cy + 2), (cx - 4, cy - 3)])
+    elif cat == "MOBILITY":
+        pygame.draw.polygon(surf, color, [(cx - 5, cy + 2), (cx, cy - 4), (cx + 5, cy + 2), (cx + 1, cy + 2), (cx + 1, cy + 5), (cx - 1, cy + 5), (cx - 1, cy + 2)])
+    elif cat == "EXPLOSIVE":
+        pygame.draw.circle(surf, color, (cx, cy + 1), 4)
+        pygame.draw.line(surf, COLOR_YELLOW, (cx + 2, cy - 3), (cx + 4, cy - 5), 2)
+    elif cat == "ELEMENTAL":
+        pygame.draw.polygon(surf, color, [(cx, cy - 5), (cx + 4, cy + 1), (cx, cy + 5), (cx - 4, cy + 1)])
+        pygame.draw.circle(surf, COLOR_WHITE, (cx, cy), 1)
+    else:
+        pygame.draw.circle(surf, color, (cx, cy), 4, 2)
+        pygame.draw.rect(surf, COLOR_WHITE, (cx - 1, cy - 1, 2, 2))
+
+
 def draw_wave_clear(
     surf: pygame.Surface,
     assets: AssetBank,
@@ -477,11 +506,12 @@ def draw_wave_clear(
         if cat_short:
             _draw_px_text(surf, cat_short, rect.right - 6, rect.y + 13, COLOR_GRAY, align="right")
 
-        _draw_text(surf, f_med, upg.title, rect.centerx, rect.y + 34, COLOR_WHITE, align="center")
-        _draw_px_text(surf, upg.subtitle, rect.centerx, rect.y + 56, (212, 218, 228), align="center")
+        _draw_perk_icon(surf, rect.centerx, rect.y + 32, cat, rar_col)
+        _draw_text(surf, f_med, upg.title, rect.centerx, rect.y + 44, COLOR_WHITE, align="center")
+        _draw_px_text(surf, upg.subtitle, rect.centerx, rect.y + 62, (212, 218, 228), align="center")
 
         if stack_txt:
-            _draw_px_text(surf, f"STACK {stack_txt}", rect.centerx, rect.y + 74, COLOR_GRAY, align="center")
+            _draw_px_text(surf, f"STACK {stack_txt}", rect.centerx, rect.y + 76, COLOR_GRAY, align="center")
         if syn_name:
             pygame.draw.rect(surf, (58, 44, 16), (rect.x + 8, rect.y + 88, rect.w - 16, 16))
             pygame.draw.rect(surf, COLOR_GOLD, (rect.x + 8, rect.y + 88, rect.w - 16, 16), 1)
@@ -751,3 +781,30 @@ def draw_fps_counter(surf: pygame.Surface, fps: float, backend: str = "SW") -> N
     surf.blit(bg, (3, HUD_H + 3))
     pygame.draw.rect(surf, OUTLINE, (3, HUD_H + 3, 42, 9), 1)
     _draw_px_text(surf, label, 6, HUD_H + 5, col, align="left")
+
+
+def draw_boss_edge_indicators(surf: pygame.Surface, bosses: list, cam_x: float, cam_y: float) -> None:
+    """Draws pulsing directional red/gold chevrons pointing to any off-screen boss."""
+    pulse = COLOR_GOLD if int(pygame.time.get_ticks() / 180) % 2 == 0 else COLOR_RED_BRIGHT
+    for b in bosses:
+        sx = b.x - cam_x
+        sy = (b.y - cam_y) + HUD_H
+        if 8 <= sx <= VIRTUAL_W - 8 and HUD_H + 8 <= sy <= VIRTUAL_H - 8:
+            continue
+        ax = max(12.0, min(VIRTUAL_W - 12.0, sx))
+        ay = max(HUD_H + 12.0, min(VIRTUAL_H - 12.0, sy))
+        ang = math.atan2(sy - VIRTUAL_H * 0.5, sx - VIRTUAL_W * 0.5)
+        tip = (int(ax + math.cos(ang) * 7), int(ay + math.sin(ang) * 7))
+        lpt = (int(ax + math.cos(ang + 2.4) * 6), int(ay + math.sin(ang + 2.4) * 6))
+        rpt = (int(ax + math.cos(ang - 2.4) * 6), int(ay + math.sin(ang - 2.4) * 6))
+        pygame.draw.polygon(surf, OUTLINE, [tip, lpt, rpt], 2)
+        pygame.draw.polygon(surf, pulse, [tip, lpt, rpt])
+
+
+def draw_tutorial_hint(surf: pygame.Surface, text: str) -> None:
+    """Compact bottom-edge first-run tutorial hint strip."""
+    bg = pygame.Surface((VIRTUAL_W - 24, 12), pygame.SRCALPHA)
+    bg.fill((12, 14, 22, 185))
+    surf.blit(bg, (12, VIRTUAL_H - 16))
+    pygame.draw.rect(surf, HUD_BORDER, (12, VIRTUAL_H - 16, VIRTUAL_W - 24, 12), 1)
+    _draw_px_text(surf, text, VIRTUAL_W // 2, VIRTUAL_H - 12, COLOR_GOLD, align="center")
