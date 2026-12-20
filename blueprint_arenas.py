@@ -499,9 +499,17 @@ def _bp_frost(arena: Arena, assets, rng: random.Random) -> None:
     _add_prop(arena, assets, "burning_barrel", 92, 128, collide=True, pad_x=2, pad_top=10)
     arena.lights.append(LightSource(98, 134, "orange_lg", 0.14, 0.2))
 
-    # Central CRASHED HELI + scorched trench leading from top-left!
-    pygame.draw.line(g, (78, 92, 112), (168, 72), (cx - 10, cy - 4), 14)
-    pygame.draw.line(g, (46, 52, 62), (174, 76), (cx - 16, cy - 6), 8)
+    # Subtle broken impact-skid debris trail (no harsh dark diagonal stripe!)
+    for step in range(10):
+        t_s = step / 9.0
+        tx = int(208 + (cx - 28 - 208) * t_s)
+        ty = int(112 + (cy - 10 - 112) * t_s)
+        if step % 2 == 0:
+            pygame.draw.ellipse(g, (132, 168, 198), (tx - 7, ty - 3, 14, 6))
+        if step >= 4:
+            pygame.draw.rect(g, (62, 68, 78), (tx + rng.randint(-5, 5), ty + rng.randint(-4, 4), rng.choice((2, 3)), 2))
+            if rng.random() < 0.55:
+                pygame.draw.rect(g, (186, 86, 44), (tx + rng.randint(-4, 4), ty + rng.randint(-3, 3), 2, 1))
     # Landing skids & tail boom protruding cleanly from fuselage
     pygame.draw.line(g, (42, 48, 56), (cx - 28, cy + 20), (cx + 22, cy + 20), 3)
     pygame.draw.rect(g, (162, 62, 28), (cx + 28, cy - 6, 28, 10))
