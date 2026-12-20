@@ -1,0 +1,2 @@
+pygame-ce==2.5.8
+numpy>=2.2.0  # optional: requested pin; runtime currently uses stdlib + pygame-ce only
