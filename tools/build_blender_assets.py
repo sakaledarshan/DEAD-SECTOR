@@ -15,12 +15,13 @@ Upgrades:
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 
 import bpy
 
 
-OUT_DIR = Path(__file__).resolve().parent / "assets"
+OUT_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 _MAT_CACHE: dict[str, bpy.types.Material] = {}
 _EMISSIVE_MAT_NAMES: set[str] = set()
@@ -137,6 +138,11 @@ def _init_palette() -> dict[str, bpy.types.Material]:
         "hair_dark": toon_mat("hair_dark", "#1A181E", "#30282C", "#483C3E"),
         "hair_brown": toon_mat("hair_brown", "#2E2018", "#503826", "#745238"),
         "brow_shadow": toon_mat("brow_shadow", "#18201A", "#2C382A", "#42523E"),
+        "headband_red": toon_mat("headband_red", "#7A161E", "#CE2A32", "#FF5458"),
+        "undershirt": toon_mat("undershirt", "#848A94", "#C8CCD4", "#EDF0F4"),
+        "caution_yel": toon_mat("caution_yel", "#9C7212", "#EAB828", "#FFE266"),
+        "rebar_steel": toon_mat("rebar_steel", "#34323A", "#68626E", "#A09AA8"),
+        "canteen": toon_mat("canteen", "#4A5C66", "#88A0AC", "#BED2DC"),
         "ice_armor": toon_mat("ice_armor", "#385672", "#5A80A4", "#86B0D2"),
         "ice_spike": toon_mat("ice_spike", "#1E6E94", "#369CC8", "#48C8F0", emissive=True, emit_strength=0.95),
         "dog_fur": toon_mat("dog_fur", "#422C1E", "#7C5236", "#AE7A54"),
@@ -451,17 +457,39 @@ def _build_humanoid(
     tall: float = 1.0,
     lean: float = 0.0,
     hunch: float = 0.0,
-    arm_mode: str = "shamble",  # "shamble", "sprint", "idle", "raised_r", "heavy_hold"
+    arm_mode: str = "shamble",  # "shamble", "sprint", "idle", "raised_r", "heavy_hold", "hero_stride", "wrecker"
     angular_torso: bool = False,
     shoulder_pads: str | None = None,
     mouth: str | None = "mouth_dark",
     stilts: bool = False,
+    frames: int = 4,
     extras=None,
 ) -> None:
-    # 4-frame stride cycle
-    strides = ((-0.30, 0.30), (0.0, 0.0), (0.30, -0.30), (0.0, 0.0))
-    bob = (0.0, 0.09, 0.0, 0.09)[frame % 4]
-    lx_l, lx_r = strides[frame % 4]
+    if frames >= 6:
+        # Expressive 6-frame stride: contact, down, passing x2 with foot lift, torso twist & head follow-through
+        phase = (frame % frames) * (math.tau / frames)
+        sin_p = math.sin(phase)
+        cos_p = math.cos(phase)
+        lx_l = 0.34 * sin_p
+        lx_r = -0.34 * sin_p
+        lift_l = max(0.0, cos_p) * 0.14
+        lift_r = max(0.0, -cos_p) * 0.14
+        bob = abs(cos_p) * 0.11
+        twist = sin_p * 0.17
+        head_bob = math.sin(phase * 2.0 - 0.5) * 0.04
+        swing = sin_p * 0.44
+        leg_rot_l = -sin_p * 0.36
+        leg_rot_r = sin_p * 0.36
+    else:
+        strides = ((-0.30, 0.30), (0.0, 0.0), (0.30, -0.30), (0.0, 0.0))
+        bob = (0.0, 0.09, 0.0, 0.09)[frame % 4]
+        lx_l, lx_r = strides[frame % 4]
+        lift_l = lift_r = 0.0
+        twist = 0.0
+        head_bob = 0.0
+        swing = (0.28, 0.0, -0.28, 0.0)[frame % 4]
+        leg_rot_l = -lx_l * 0.65
+        leg_rot_r = -lx_r * 0.65
     z_off = 0.72 if stilts else 0.0
 
     # Stilts (Boss Ringmaster)
@@ -469,55 +497,67 @@ def _build_humanoid(
         _add_cyl("stilt_l", (lx_l * 0.7, 0.24, 0.44), 0.075, 0.90, P["wood_mid"])
         _add_cyl("stilt_r", (lx_r * 0.7, -0.24, 0.44), 0.075, 0.90, P["wood_mid"])
 
-    # Legs & chunky boots (clear silhouette gap!)
-    leg_h = 0.62 * tall
-    _add_box("leg_l", (lx_l, 0.25 * bulky, z_off + leg_h * 0.5), (0.30 * bulky, 0.26 * bulky, leg_h), P[pants], rot=(0, -lx_l * 0.65, 0), bevel=0.05)
-    _add_box("leg_r", (lx_r, -0.25 * bulky, z_off + leg_h * 0.5), (0.30 * bulky, 0.26 * bulky, leg_h), P[pants], rot=(0, -lx_r * 0.65, 0), bevel=0.05)
-    _add_box("boot_l", (lx_l + 0.08, 0.25 * bulky, z_off + 0.12), (0.42 * bulky, 0.30 * bulky, 0.22), P[boots], bevel=0.04)
-    _add_box("boot_r", (lx_r + 0.08, -0.25 * bulky, z_off + 0.12), (0.42 * bulky, 0.30 * bulky, 0.22), P[boots], bevel=0.04)
+    # Legs, pelvis & chunky boots (pelvis bridges torso bob so legs never detach on passing frames!)
+    leg_h = 0.70 * tall
+    _add_box("pelvis", (0.0, 0.0, z_off + leg_h - 0.04 + bob * 0.45), (0.52 * bulky * torso_d, 0.72 * bulky * torso_w, 0.24), P[pants], rot=(0, 0, twist * 0.5), bevel=0.04)
+    _add_box("leg_l", (lx_l, 0.25 * bulky, z_off + leg_h * 0.5 + lift_l * 0.45), (0.30 * bulky, 0.26 * bulky, leg_h), P[pants], rot=(0, leg_rot_l, 0), bevel=0.05)
+    _add_box("leg_r", (lx_r, -0.25 * bulky, z_off + leg_h * 0.5 + lift_r * 0.45), (0.30 * bulky, 0.26 * bulky, leg_h), P[pants], rot=(0, leg_rot_r, 0), bevel=0.05)
+    _add_box("boot_l", (lx_l + 0.08, 0.25 * bulky, z_off + 0.12 + lift_l), (0.42 * bulky, 0.30 * bulky, 0.22), P[boots], rot=(0, leg_rot_l * 0.35, 0), bevel=0.04)
+    _add_box("boot_r", (lx_r + 0.08, -0.25 * bulky, z_off + 0.12 + lift_r), (0.42 * bulky, 0.30 * bulky, 0.22), P[boots], rot=(0, leg_rot_r * 0.35, 0), bevel=0.04)
 
     # Torso (angular beveled block for armored/brute types, sculpted oval for others)
-    tz = z_off + leg_h + 0.40 * tall + bob
+    tz = z_off + 0.62 * tall + 0.40 * tall + bob
     tw = 0.68 * bulky * torso_d
     td = 0.88 * bulky * torso_w
     th = 0.82 * tall
+    dyn_lean = lean + (0.04 * abs(swing) if frames >= 6 else 0.0)
     if angular_torso:
-        _add_box("torso", (lean * 0.45, 0.0, tz), (tw, td, th), P[shirt], rot=(0, lean * 0.9, 0), bevel=0.10)
+        _add_box("torso", (dyn_lean * 0.45, 0.0, tz), (tw, td, th), P[shirt], rot=(0, dyn_lean * 0.9, twist), bevel=0.10)
     else:
-        _add_box("torso", (lean * 0.45, 0.0, tz), (tw * 0.96, td * 0.94, th * 0.96), P[shirt], rot=(0, lean * 0.9, 0), bevel=0.22)
+        _add_box("torso", (dyn_lean * 0.45, 0.0, tz), (tw * 0.96, td * 0.94, th * 0.96), P[shirt], rot=(0, dyn_lean * 0.9, twist), bevel=0.22)
 
     # Hunched beveled shoulder plates for brutes!
     if shoulder_pads is not None:
         for side in (-1, 1):
+            sh_x = dyn_lean * 0.35 - hunch * 0.1 - side * math.sin(twist) * 0.16
             _add_box(
                 f"sh_{side}",
-                (lean * 0.35 - hunch * 0.1, side * (td * 0.56), tz + th * 0.28),
-                (0.48 * bulky, 0.36 * bulky, 0.40 * tall),
+                (sh_x, side * (td * 0.56), tz + th * 0.28),
+                (0.50 * bulky, 0.38 * bulky, 0.42 * tall),
                 P[shoulder_pads],
-                rot=(side * 0.22, 0.18, 0),
+                rot=(side * 0.22, 0.18, twist),
                 bevel=0.08,
             )
 
-    # Head positioned clearly forward/up so faces, eyes, visors, beards pop at 26 deg!
-    hz = tz + 0.68 * tall - hunch * 0.20
-    hx = lean + hunch * 0.22
+    # Head positioned clearly forward/up so faces, eyes, visors, beards pop at 24-26 deg!
+    hz = tz + 0.68 * tall - hunch * 0.20 + head_bob
+    hx = dyn_lean + hunch * 0.22
     h_sc = max(1.0, bulky * 0.80)
-    _add_box("head", (hx, 0.0, hz), (0.76 * h_sc, 0.78 * h_sc, 0.74), P[skin], bevel=0.18)
+    _add_box("head", (hx, 0.0, hz), (0.76 * h_sc, 0.78 * h_sc, 0.74), P[skin], rot=(0, head_bob * 0.9, twist * 0.35), bevel=0.18)
 
-    # Bold high-contrast eyes + grim mouth facing +X (clearly visible at 26 deg tilt!)
+    # Bold high-contrast eyes + grim mouth facing +X (clearly visible at front 3/4 view!)
     _add_box("eye_l", (hx + 0.37 * h_sc, 0.18 * h_sc, hz + 0.08), (0.10, 0.16, 0.15), P[eye])
     _add_box("eye_r", (hx + 0.37 * h_sc, -0.18 * h_sc, hz + 0.08), (0.10, 0.16, 0.15), P[eye])
     if mouth is not None:
         _add_box("mouth", (hx + 0.36 * h_sc, 0.0, hz - 0.16), (0.10, 0.30 * h_sc, 0.11), P[mouth])
 
     # Distinct arm poses per archetype!
-    swing = (0.28, 0.0, -0.28, 0.0)[frame % 4]
     if arm_mode == "shamble":
-        # Classic asymmetrical zombie reach
-        _add_box("arm_l", (hx + 0.42 + swing * 0.35, td * 0.56, tz + 0.12), (0.62, 0.22 * bulky, 0.22 * bulky), P[shirt], rot=(0, -0.18, 0), bevel=0.05)
-        _add_box("arm_r", (hx + 0.36 - swing * 0.35, -td * 0.56, tz - 0.06), (0.58, 0.22 * bulky, 0.22 * bulky), P[shirt], rot=(0, 0.24, 0), bevel=0.05)
-        _add_sphere("hand_l", (hx + 0.75 + swing * 0.35, td * 0.56, tz + 0.16), (0.25, 0.25, 0.25), P[skin], segs=10)
-        _add_sphere("hand_r", (hx + 0.68 - swing * 0.35, -td * 0.56, tz - 0.12), (0.25, 0.25, 0.25), P[skin], segs=10)
+        # Asymmetrical zombie reach with swaying arms & slight lunge pulse
+        _add_box("arm_l", (hx + 0.42 + swing * 0.42, td * 0.56, tz + 0.12 + swing * 0.06), (0.62, 0.22 * bulky, 0.22 * bulky), P[shirt], rot=(0, -0.18 - swing * 0.28, twist * 0.5), bevel=0.05)
+        _add_box("arm_r", (hx + 0.36 - swing * 0.42, -td * 0.56, tz - 0.06 - swing * 0.06), (0.58, 0.22 * bulky, 0.22 * bulky), P[shirt], rot=(0, 0.24 + swing * 0.28, twist * 0.5), bevel=0.05)
+        _add_sphere("hand_l", (hx + 0.75 + swing * 0.44, td * 0.56, tz + 0.16 + swing * 0.08), (0.25, 0.25, 0.25), P[skin], segs=10)
+        _add_sphere("hand_r", (hx + 0.68 - swing * 0.44, -td * 0.56, tz - 0.12 - swing * 0.08), (0.25, 0.25, 0.25), P[skin], segs=10)
+    elif arm_mode == "hero_stride":
+        # Natural tactical arms with counter-swing (weapon renders cleanly at front in Pygame)
+        _add_box("arm_l", (0.04 + swing * 0.52, td * 0.56, tz - 0.02 + abs(swing) * 0.04), (0.30, 0.24, 0.52), P[shirt], rot=(0, -swing * 0.75, twist * 0.4), bevel=0.06)
+        _add_box("arm_r", (0.04 - swing * 0.52, -td * 0.56, tz - 0.02 + abs(swing) * 0.04), (0.30, 0.24, 0.52), P[shirt], rot=(0, swing * 0.75, twist * 0.4), bevel=0.06)
+        _add_sphere("hand_l", (0.06 + swing * 0.65, td * 0.56, tz - 0.30 + abs(swing) * 0.08), (0.21, 0.21, 0.21), P[skin], segs=8)
+        _add_sphere("hand_r", (0.06 - swing * 0.65, -td * 0.56, tz - 0.30 + abs(swing) * 0.08), (0.21, 0.21, 0.21), P[skin], segs=8)
+    elif arm_mode == "wrecker":
+        # Left arm braces tower shield forward; right arm swings chained concrete slab with weight!
+        _add_box("arm_l", (0.28 + swing * 0.12, td * 0.58, tz + 0.08), (0.58, 0.30 * bulky, 0.28 * bulky), P[shirt], rot=(0, -0.15, twist * 0.4), bevel=0.06)
+        _add_box("arm_r", (0.22 - swing * 0.32, -td * 0.62, tz - 0.04 - swing * 0.08), (0.62, 0.30 * bulky, 0.30 * bulky), P[shirt], rot=(0, 0.18 + swing * 0.35, twist * 0.4), bevel=0.06)
     elif arm_mode == "sprint":
         # Dynamic asymmetric pumping sprint arms!
         _add_box("arm_l", (hx + 0.18 + swing * 0.85, td * 0.58, tz + 0.08), (0.54, 0.21, 0.21), P[shirt], rot=(0, -0.55 - swing, 0), bevel=0.04)
@@ -543,20 +583,37 @@ def _build_humanoid(
 
 
 def _build_player(P, frame: int) -> None:
+    tail_wave = math.sin((frame % 6) * (math.tau / 6.0)) * 0.22
     def acc(hx, tz, hz, bob):
-        # Iconic rugged brown cap & angled brim
-        _add_box("cap", (hx - 0.02, 0.0, hz + 0.26), (0.80, 0.78, 0.38), P["cap_brown"], bevel=0.14)
-        _add_box("brim", (hx + 0.36, 0.0, hz + 0.16), (0.48, 0.58, 0.10), P["cap_brown"], bevel=0.03)
-        # Olive survival backpack
-        _add_box("pack", (-0.42, 0.0, tz + 0.05), (0.36, 0.60, 0.68), P["pack_olive"], bevel=0.06)
-        # Diagonal leather bandolier + gleaming brass shells clearly visible across chest!
-        _add_box("bandolier", (0.34, 0.0, tz + 0.06), (0.14, 0.80, 0.18), P["leather"], rot=(0.62, 0.0, 0.0))
+        # Iconic red survivor headband + fluttering bandana tails behind head!
+        _add_box("headband", (hx, 0.0, hz + 0.18), (0.82, 0.84, 0.13), P["headband_red"], bevel=0.03)
+        _add_box("band_tail1", (hx - 0.48, 0.10, hz + 0.14 + tail_wave * 0.15), (0.34, 0.14, 0.10), P["headband_red"], rot=(0, 0.28 + tail_wave, -0.18))
+        _add_box("band_tail2", (hx - 0.68, 0.16, hz + 0.02 + tail_wave * 0.24), (0.28, 0.12, 0.09), P["headband_red"], rot=(0, 0.46 + tail_wave, -0.25))
+        # Rugged brown cap & angled brim sitting cleanly above headband
+        _add_box("cap", (hx - 0.03, 0.0, hz + 0.34), (0.82, 0.80, 0.34), P["cap_brown"], bevel=0.14)
+        _add_box("brim", (hx + 0.38, 0.0, hz + 0.24), (0.50, 0.60, 0.09), P["cap_brown"], bevel=0.03)
+        # Determined brow bar over eyes
+        _add_box("brow", (hx + 0.38, 0.0, hz + 0.14), (0.10, 0.56, 0.08), P["hair_brown"])
+        # Undershirt V-peek + open jacket collar lapels
+        _add_box("tee", (0.33, 0.0, tz + 0.10), (0.10, 0.30, 0.60), P["undershirt"])
+        _add_box("collar_l", (0.31, 0.24, tz + 0.36), (0.14, 0.22, 0.16), P["cap_brown"], rot=(0.2, 0, 0.2))
+        _add_box("collar_r", (0.31, -0.24, tz + 0.36), (0.14, 0.22, 0.16), P["cap_brown"], rot=(-0.2, 0, -0.2))
+        # Tactical belt + brass buckle + side utility pouch
+        _add_box("belt", (0.04, 0.0, tz - 0.34), (0.70, 0.90, 0.14), P["leather"])
+        _add_box("buckle", (0.39, 0.0, tz - 0.34), (0.08, 0.22, 0.16), P["brass"])
+        _add_box("pouch", (0.02, -0.49, tz - 0.30), (0.26, 0.16, 0.24), P["pack_olive"], bevel=0.03)
+        # Diagonal leather bandolier + 3 gleaming brass shotgun shells
+        _add_box("bandolier", (0.36, 0.0, tz + 0.06), (0.12, 0.80, 0.16), P["leather"], rot=(0.62, 0.0, 0.0))
         for sy in (-0.22, 0.0, 0.22):
-            _add_cyl("shell", (0.42, sy, tz + 0.06 + sy * 0.52), 0.075, 0.16, P["brass"], rot=(0, 1.57, 0), verts=8)
+            _add_cyl(f"shell_{sy}", (0.43, sy, tz + 0.06 + sy * 0.50), 0.075, 0.16, P["brass"], rot=(0, 1.57, 0), verts=8)
+        # Olive survival backpack + rolled sleeping mat + silver canteen
+        _add_box("pack", (-0.43, 0.0, tz + 0.04), (0.36, 0.62, 0.68), P["pack_olive"], bevel=0.06)
+        _add_cyl("bedroll", (-0.44, 0.0, tz + 0.44), 0.14, 0.64, P["cap_brown"], rot=(1.57, 0, 0), verts=8)
+        _add_cyl("canteen", (-0.36, -0.38, tz - 0.08), 0.13, 0.24, P["canteen"], verts=8)
     _build_humanoid(
         P, frame,
         skin="skin_human", shirt="jacket_tan", pants="jeans",
-        eye="eye_dark", mouth=None, arm_mode="idle", extras=acc,
+        eye="eye_dark", mouth=None, arm_mode="hero_stride", frames=6, extras=acc,
     )
 
 
@@ -731,22 +788,38 @@ def _build_frost_spider(P, frame: int) -> None:
 # ---------------------------------------------------------------------------
 
 def _build_boss_wrecker(P, frame: int) -> None:
-    """City Streets Boss: armored SWAT titan carrying a rusted steel car door shield & concrete slab!"""
+    """City Streets Boss: armored SWAT titan carrying a rusted steel car door shield & rebar concrete slab!"""
+    sway = math.sin((frame % 6) * (math.tau / 6.0))
     def acc(hx, tz, hz, b):
-        # Riot helmet + captain visor
-        _add_box("helm", (hx, 0.0, hz + 0.18), (0.94, 0.96, 0.72), P["riot_navy"], bevel=0.10)
-        _add_box("visor", (hx + 0.46, 0.0, hz + 0.10), (0.08, 0.68, 0.22), P["amber_glow"])
-        # Huge rusted steel car door tower shield on LEFT side!
-        _add_box("door", (0.68, 0.66, tz + 0.08), (0.20, 1.04, 1.56), P["car_rust"], rot=(0, 0, -0.24), bevel=0.04)
-        _add_box("door_win", (0.74, 0.66, tz + 0.46), (0.14, 0.72, 0.42), P["glass"], rot=(0, 0, -0.24))
-        _add_box("door_hdl", (0.80, 0.44, tz - 0.06), (0.08, 0.22, 0.08), P["metal_bright"], rot=(0, 0, -0.24))
-        # Chained heavy concrete slab club on RIGHT arm!
-        _add_box("slab", (0.76, -0.86, tz - 0.08), (0.72, 0.52, 0.62), P["metal_mid"], bevel=0.06)
-        _add_box("chain", (0.48, -0.78, tz + 0.18), (0.34, 0.14, 0.14), P["tire"])
+        # Heavy angled SWAT helmet + side comms antenna + glowing amber visor strip
+        _add_box("helm", (hx - 0.02, 0.0, hz + 0.20), (0.98, 1.00, 0.72), P["riot_navy"], bevel=0.12)
+        _add_box("helm_crest", (hx - 0.04, 0.0, hz + 0.56), (0.76, 0.24, 0.14), P["metal_dark"], bevel=0.04)
+        _add_cyl("antenna", (hx - 0.26, 0.50, hz + 0.58), 0.04, 0.56, P["metal_bright"], verts=6)
+        _add_box("visor_frame", (hx + 0.43, 0.0, hz + 0.10), (0.14, 0.82, 0.30), P["tire"], bevel=0.03)
+        _add_box("visor", (hx + 0.49, 0.0, hz + 0.10), (0.08, 0.68, 0.18), P["amber_glow"])
+        # Armored tactical chest plate + yellow caution stripe
+        _add_box("vest", (0.42, 0.0, tz + 0.04), (0.28, 0.98, 0.76), P["metal_dark"], bevel=0.06)
+        _add_box("caution_chest", (0.56, 0.0, tz - 0.16), (0.06, 0.88, 0.16), P["caution_yel"])
+        _add_box("sh_stripe_l", (0.14, 0.78, tz + 0.30), (0.58, 0.18, 0.13), P["caution_yel"], rot=(0.22, 0.18, 0))
+        _add_box("sh_stripe_r", (0.14, -0.78, tz + 0.30), (0.58, 0.18, 0.13), P["caution_yel"], rot=(-0.22, 0.18, 0))
+        # Huge rusted steel car door tower shield on LEFT side (angled slightly forward to read clearly!)
+        _add_box("door", (0.74 + sway * 0.08, 0.70, tz + 0.10), (0.20, 1.12, 1.62), P["car_rust"], rot=(0, 0, -0.34), bevel=0.05)
+        _add_box("door_trim", (0.74 + sway * 0.08, 0.70, tz - 0.18), (0.22, 1.16, 0.16), P["metal_dark"], rot=(0, 0, -0.34))
+        _add_box("door_win", (0.80 + sway * 0.08, 0.68, tz + 0.50), (0.14, 0.78, 0.44), P["glass"], rot=(0, 0, -0.34))
+        _add_box("door_crack", (0.86 + sway * 0.08, 0.60, tz + 0.52), (0.06, 0.08, 0.34), P["spec_white"], rot=(0.35, 0, -0.34))
+        _add_box("door_hdl", (0.86 + sway * 0.08, 0.44, tz - 0.02), (0.08, 0.24, 0.08), P["metal_bright"], rot=(0, 0, -0.34))
+        # Heavy chained concrete slab club with protruding rebar spikes on RIGHT arm!
+        cx = 0.78 - sway * 0.22
+        cz = tz - 0.10 - sway * 0.06
+        _add_box("slab", (cx, -0.88, cz), (0.76, 0.56, 0.66), P["metal_mid"], rot=(0, sway * 0.22, 0.12), bevel=0.07)
+        _add_box("slab_chip", (cx + 0.22, -0.96, cz + 0.22), (0.36, 0.28, 0.24), P["metal_dark"], rot=(0, 0.2, 0.3))
+        for rx_off, ry_off in ((0.38, -0.98), (0.40, -0.78), (0.32, -0.88)):
+            _add_cyl(f"rebar_{rx_off}", (cx + rx_off, ry_off, cz + 0.06), 0.045, 0.42, P["rebar_steel"], rot=(0, 1.48, 0.12), verts=6)
+        _add_box("chain", (0.48 - sway * 0.10, -0.80, tz + 0.16), (0.38, 0.14, 0.14), P["tire"], rot=(0, sway * 0.25, 0))
     _build_humanoid(
         P, frame, skin="skin_zombie", shirt="riot_navy", pants="tire",
-        bulky=1.44, torso_w=1.20, tall=1.22, hunch=0.18,
-        angular_torso=True, shoulder_pads="metal_dark", eye="amber_glow", extras=acc,
+        bulky=1.44, torso_w=1.20, tall=1.22, hunch=0.18, arm_mode="wrecker",
+        angular_torso=True, shoulder_pads="metal_dark", eye="amber_glow", frames=6, extras=acc,
     )
 
 
@@ -1024,26 +1097,64 @@ def _build_popcorn(P) -> None:
 # Full Batch Export
 # ---------------------------------------------------------------------------
 
+def _build_shambler(P, frame: int) -> None:
+    """Shambler zombie with jagged hair tuft, deep brows, open roaring jaw, swaying red tie & bloodstain."""
+    tie_sway = math.sin((frame % 6) * (math.tau / 6.0)) * 0.22
+    def acc(hx, tz, hz, b):
+        # Asymmetric matted brown hair tuft
+        _add_box("hair", (hx - 0.10, 0.0, hz + 0.31), (0.68, 0.76, 0.22), P["hair_brown"], bevel=0.06)
+        _add_box("hair_tuft", (hx - 0.18, 0.24, hz + 0.42), (0.34, 0.28, 0.16), P["hair_dark"], rot=(0.15, -0.2, 0.3))
+        # Deep shadowed brow + open roaring jaw + blood drip
+        _add_box("brow", (hx + 0.32, 0.0, hz + 0.20), (0.18, 0.64, 0.10), P["brow_shadow"])
+        _add_box("jaw_cut", (hx + 0.32, 0.0, hz - 0.20), (0.20, 0.42, 0.18), P["mouth_dark"])
+        _add_box("blood_chin", (hx + 0.37, 0.06, hz - 0.32), (0.08, 0.14, 0.16), P["blood"])
+        # Tattered crimson office tie swaying as it shambles + bloodied chest
+        _add_box("collar", (0.32, 0.0, tz + 0.34), (0.14, 0.56, 0.14), P["undershirt"])
+        _add_box("tie", (0.38, 0.0, tz + 0.08), (0.10, 0.18, 0.52), P["headband_red"], rot=(tie_sway, -0.06, 0))
+        _add_box("blood_stain", (0.34, 0.18, tz - 0.06), (0.10, 0.36, 0.32), P["blood"])
+    _build_humanoid(
+        P, frame, skin="skin_zombie", shirt="shirt_grey", pants="jeans",
+        lean=0.14, hunch=0.10, arm_mode="shamble", eye="acid_glow", frames=6, extras=acc,
+    )
+
+
 def main() -> None:
-    print(f"[DEAD SECTOR] Blender {bpy.app.version_string} — rendering 26-deg 3D pixel-art assets to {OUT_DIR}")
+    # Optional `--only player,shambler,boss_wrecker` flag for fast targeted test upgrades!
+    only_set: set[str] | None = None
+    if "--" in sys.argv:
+        extra_args = sys.argv[sys.argv.index("--") + 1 :]
+        if "--only" in extra_args:
+            idx = extra_args.index("--only")
+            if idx + 1 < len(extra_args):
+                only_set = {x.strip().lower() for x in extra_args[idx + 1].split(",") if x.strip()}
+
+    print(f"[DEAD SECTOR] Blender {bpy.app.version_string} — rendering 3/4 pixel-art assets to {OUT_DIR}" + (f" (only={sorted(only_set)})" if only_set else ""))
     scene = reset_scene()
     P = _init_palette()
 
-    # --- Player (26 deg 3/4 view so face, cap, bandolier & backpack read clearly!) ---
-    aim_camera(scene, ortho_scale=2.75, target_z=1.08, tilt_deg=26.0)
-    render_strip(scene, "player_strip", 32, 36, 4, lambda f: _build_player(P, f))
+    if only_set is not None:
+        if "player" in only_set:
+            aim_camera(scene, ortho_scale=2.85, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
+            render_strip(scene, "player_strip", 32, 36, 6, lambda f: _build_player(P, f))
+            render_strip(scene, "player_roll", 32, 36, 1, lambda f: _build_player_roll(P, f))
+        if "shambler" in only_set:
+            aim_camera(scene, ortho_scale=2.95, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
+            render_strip(scene, "shambler_strip", 32, 36, 6, lambda f: _build_shambler(P, f))
+        if "boss_wrecker" in only_set:
+            aim_camera(scene, ortho_scale=3.65, target_z=1.32, tilt_deg=24.0, yaw_deg=34.0)
+            render_strip(scene, "boss_wrecker_strip", 48, 54, 6, lambda f: _build_boss_wrecker(P, f), emit_glow=True)
+        print("[DEAD SECTOR] Targeted test upgrade complete!")
+        return
+
+    # --- Player (front 3/4 view so headband, eyes, cap, bandolier & backpack read clearly!) ---
+    aim_camera(scene, ortho_scale=2.85, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
+    render_strip(scene, "player_strip", 32, 36, 6, lambda f: _build_player(P, f))
     render_strip(scene, "player_roll", 32, 36, 1, lambda f: _build_player_roll(P, f))
 
-    # --- Standard Humanoids (32x36, 26 deg tilt, distinct faces, hair, hoods & silhouettes!) ---
-    render_strip(scene, "shambler_strip", 32, 36, 4, lambda f: _build_humanoid(
-        P, f, skin="skin_zombie", shirt="shirt_grey", pants="jeans", arm_mode="shamble",
-        extras=lambda hx, tz, hz, b: (
-            _add_box("blood_stain", (0.34, 0.08, tz - 0.02), (0.10, 0.34, 0.30), P["blood"]),
-            _add_box("hair", (hx - 0.10, 0.0, hz + 0.30), (0.64, 0.72, 0.22), P["hair_brown"], bevel=0.06),
-            _add_box("brow", (hx + 0.30, 0.0, hz + 0.20), (0.18, 0.62, 0.10), P["brow_shadow"]),
-            _add_box("jaw_cut", (hx + 0.30, 0.0, hz - 0.22), (0.20, 0.40, 0.16), P["mouth_dark"]),
-        ),
-    ))
+    # --- Standard Humanoids (32x36, front 3/4 tilt, distinct faces, hair, hoods & silhouettes!) ---
+    aim_camera(scene, ortho_scale=2.95, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
+    render_strip(scene, "shambler_strip", 32, 36, 6, lambda f: _build_shambler(P, f))
+    aim_camera(scene, ortho_scale=2.75, target_z=1.08, tilt_deg=26.0)
     render_strip(scene, "runner_strip", 32, 36, 4, lambda f: _build_humanoid(
         P, f, skin="skin_zombie", shirt="shirt_red", pants="metal_dark",
         torso_w=0.84, torso_d=0.86, lean=0.30, hunch=0.14, arm_mode="sprint", eye="gold",
@@ -1302,8 +1413,8 @@ def main() -> None:
     ))
 
     # --- 8 Sector Bosses (scaled up 1.5x-1.75x with tighter ortho framing so every boss dominates the screen!) ---
-    aim_camera(scene, ortho_scale=3.20, target_z=1.28, tilt_deg=26.0)
-    render_strip(scene, "boss_wrecker_strip", 48, 54, 4, lambda f: _build_boss_wrecker(P, f))
+    aim_camera(scene, ortho_scale=3.65, target_z=1.32, tilt_deg=24.0, yaw_deg=34.0)
+    render_strip(scene, "boss_wrecker_strip", 48, 54, 6, lambda f: _build_boss_wrecker(P, f), emit_glow=True)
     render_strip(scene, "boss_specimen_zero_strip", 48, 54, 4, lambda f: _build_boss_specimen(P, f), emit_glow=True)
     aim_camera(scene, ortho_scale=3.40, target_z=1.34, tilt_deg=26.0)
     render_strip(scene, "boss_forgemaster_strip", 48, 54, 4, lambda f: _build_boss_forgemaster(P, f), emit_glow=True)
