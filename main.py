@@ -3862,7 +3862,7 @@ class DeadSectorGame:
                         int(self.cam_y),
                         getattr(self.arena, "variant", "A"),
                     )
-                if not self.show_debug:
+                if self.show_debug and not self.headless:
                     draw_fps_counter(self.canvas, self.clock.get_fps(), self.presenter.backend)
                 draw_crosshair(
                     self.canvas,
