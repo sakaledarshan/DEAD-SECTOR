@@ -1748,6 +1748,16 @@ def _build_pickups() -> dict[str, pygame.Surface]:
     pygame.draw.polygon(ov, (255, 252, 214), [(7, 1), (3, 7), (6, 7), (5, 11), (9, 5), (6, 5)])
     out["overcharge"] = add_outline(ov)
 
+    # Distinct visible weapon crate sprite (steel case + glowing cyan band + gold clasp)
+    wc = _new_surf(14, 11)
+    _rect(wc, (58, 70, 88), 1, 1, 12, 9)
+    _rect(wc, (112, 128, 152), 2, 2, 10, 3)
+    _rect(wc, (98, 228, 255), 1, 5, 12, 2)
+    _rect(wc, (255, 212, 72), 6, 4, 2, 4)
+    _px(wc, (226, 252, 255), 3, 5)
+    _px(wc, (226, 252, 255), 10, 5)
+    out["weapon_crate"] = add_outline(wc)
+
     return out
 
 

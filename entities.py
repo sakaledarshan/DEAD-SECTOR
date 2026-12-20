@@ -102,8 +102,9 @@ class Player:
         self.reload_mult = 1.0
         self.damage_mult = 1.0
 
-        self.weapon_idx = 1  # Start with iconic Shotgun just like the cover reference!
+        self.weapon_idx = 0  # Always start with the Handgun (Pistol) in slot 1!
         self.loadout: list[WeaponSpec] = list(WEAPONS)
+        self._crate_slot_toggle: int = 2
         self.evolved_weapons: dict[str, tuple[str, float]] = {}
         self.mags: list[int] = [w.mag_size for w in self.loadout]
         self.reserves: list[int] = [w.start_reserve for w in self.loadout]
@@ -156,21 +157,33 @@ class Player:
     def weapons(self) -> list[WeaponSpec]:
         return self.loadout
 
-    def equip_weapon(self, spec: WeaponSpec, slot: int | None = None) -> int:
-        """Equips any WeaponSpec into the player's 4-slot loadout; returns slot index."""
+    def equip_weapon(self, spec: WeaponSpec, slot: int | None = None, keep_active: bool = False) -> int:
+        """Equips any WeaponSpec into the player's 4-slot loadout without overwriting slot 0 (Pistol).
+
+        When `keep_active=True`, the weapon is placed cleanly into a secondary slot
+        without switching the player's currently held gun automatically.
+        """
         for i, w in enumerate(self.loadout):
             if w.id == spec.id:
-                self.weapon_idx = i
+                if not keep_active:
+                    self.weapon_idx = i
                 self.mags[i] = spec.mag_size
                 self.reserves[i] = min(spec.max_reserve, self.reserves[i] + spec.ammo_pickup * 2)
                 return i
-        target = self.weapon_idx if slot is None else max(0, min(len(self.loadout) - 1, slot))
+        if slot is None:
+            # Never overwrite slot 0 (Pistol/handgun) or slot 3 (melee bat);
+            # alternate secondary gun slots 1 <-> 2 cleanly.
+            target = self._crate_slot_toggle
+            self._crate_slot_toggle = 1 if self._crate_slot_toggle == 2 else 2
+        else:
+            target = max(0, min(len(self.loadout) - 1, slot))
         self.loadout[target] = spec
         self.mags[target] = spec.mag_size
         self.reserves[target] = spec.start_reserve
-        self.weapon_idx = target
-        self.reloading = False
-        self.reload_timer = 0.0
+        if not keep_active:
+            self.weapon_idx = target
+            self.reloading = False
+            self.reload_timer = 0.0
         return target
 
     @property

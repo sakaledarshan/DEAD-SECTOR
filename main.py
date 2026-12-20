@@ -462,8 +462,10 @@ class DeadSectorGame:
         if surv.id not in self.save.unlocked_characters:
             surv = SURVIVORS[0]
         all_w = {w.id: w for w in (*WEAPONS, *EXTRA_WEAPONS)}
-        if surv.start_weapon in all_w:
-            self.player.equip_weapon(all_w[surv.start_weapon], slot=1)
+        if surv.start_weapon in all_w and surv.start_weapon != "pistol":
+            self.player.equip_weapon(all_w[surv.start_weapon], slot=1, keep_active=True)
+        # Always start every run holding the Handgun (Pistol) in slot 1!
+        self.player.weapon_idx = 0
         self.player.max_hp = max(3, self.player.max_hp + surv.hp_bonus)
         self.player.speed_mult *= surv.speed_mult
         if surv.id == "breacher":
@@ -2302,9 +2304,9 @@ class DeadSectorGame:
                     unlocked = [w for w in EXTRA_WEAPONS if w.id in self.save.unlocked_weapons]
                     if unlocked:
                         chosen_w = self.rng.choice(unlocked)
-                        p.equip_weapon(chosen_w)
+                        slot_i = p.equip_weapon(chosen_w, keep_active=True)
                         self._check_weapon_evolutions()
-                        self.texts.append(FloatingText(pu.x, pu.y - 14, f"EQUIPPED: {chosen_w.hud_label}!", COLOR_CYAN, life=1.3))
+                        self.texts.append(FloatingText(pu.x, pu.y - 14, f"[{slot_i + 1}] {chosen_w.hud_label}!", COLOR_CYAN, life=1.3))
                     else:
                         p.refill_ammo()
                         self.texts.append(FloatingText(pu.x, pu.y - 10, "+AMMO", COLOR_GOLD))
