@@ -351,6 +351,39 @@ def _add_segment(name: str, p0: tuple[float, float, float], p1: tuple[float, flo
 # Pure-bpy Horizontal Sprite-Sheet Renderer (+ optional emissive glow strip!)
 # ---------------------------------------------------------------------------
 
+_NORMAL_MAT: bpy.types.Material | None = None
+
+
+def _get_normal_mat() -> bpy.types.Material:
+    """View-space normal-map shader (compatible with Godot 4 CanvasTexture & OpenGL 2D lighting)."""
+    global _NORMAL_MAT
+    if _NORMAL_MAT is not None:
+        return _NORMAL_MAT
+    mat = bpy.data.materials.new("_DS_ViewNormal")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emit = nt.nodes.new("ShaderNodeEmission")
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    vec_xform = nt.nodes.new("ShaderNodeVectorTransform")
+    vec_xform.vector_type = "NORMAL"
+    vec_xform.convert_from = "WORLD"
+    vec_xform.convert_to = "CAMERA"
+    map_range = nt.nodes.new("ShaderNodeMapRange")
+    map_range.data_type = "FLOAT_VECTOR"
+    map_range.inputs["From Min"].default_value = (-1.0, -1.0, -1.0)
+    map_range.inputs["From Max"].default_value = (1.0, 1.0, 1.0)
+    map_range.inputs["To Min"].default_value = (0.0, 0.0, 0.0)
+    map_range.inputs["To Max"].default_value = (1.0, 1.0, 1.0)
+    nt.links.new(geom.outputs["Normal"], vec_xform.inputs["Vector"])
+    nt.links.new(vec_xform.outputs["Vector"], map_range.inputs["Vector"])
+    nt.links.new(map_range.outputs["Vector"], emit.inputs["Color"])
+    nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    _NORMAL_MAT = mat
+    return mat
+
+
 def _pack_strip(paths: list[Path], out_path: Path, name: str, w: int, h: int) -> None:
     imgs = [bpy.data.images.load(str(fp)) for fp in paths]
     strip_w = w * len(imgs)
@@ -380,9 +413,10 @@ def render_strip(
     build_frame_fn,
     *,
     emit_glow: bool = False,
+    emit_normal: bool = False,
     out_dir: Path = OUT_DIR,
 ) -> Path:
-    """Renders albedo strip `name.png` and optionally emissive-only `name_glow.png`."""
+    """Renders albedo strip `name.png`, optional `*_glow.png`, and optional `*_normal.png`."""
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp_dir = out_dir / "_tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -391,7 +425,9 @@ def render_strip(
 
     paths: list[Path] = []
     glow_paths: list[Path] = []
+    norm_paths: list[Path] = []
     holdout = _get_holdout_mat() if emit_glow else None
+    norm_mat = _get_normal_mat() if emit_normal else None
 
     for f in range(frames):
         clear_meshes(scene)
@@ -416,6 +452,19 @@ def render_strip(
             bpy.ops.render.render(write_still=True)
             glow_paths.append(gp)
 
+        # Camera-space normal-map pass (replaces all slots cleanly after albedo/glow!)
+        if emit_normal and norm_mat is not None:
+            for obj in scene.objects:
+                if obj.type != "MESH" or not obj.data.materials:
+                    continue
+                for slot in obj.material_slots:
+                    if slot.material is not None:
+                        slot.material = norm_mat
+            np_fp = tmp_dir / f"{name}_norm_{f}.png"
+            scene.render.filepath = str(np_fp)
+            bpy.ops.render.render(write_still=True)
+            norm_paths.append(np_fp)
+
     out_path = out_dir / f"{name}.png"
     _pack_strip(paths, out_path, name, w, h)
 
@@ -425,7 +474,13 @@ def render_strip(
         _pack_strip(glow_paths, glow_path, f"{glow_base}_glow", w, h)
         print(f"  [GLOW] {glow_path.name} ({w * len(glow_paths)}x{h}, {frames}f)")
 
-    for fp in paths + glow_paths:
+    if emit_normal and norm_paths:
+        norm_base = name[:-6] if name.endswith("_strip") else name
+        norm_path = out_dir / f"{norm_base}_normal.png"
+        _pack_strip(norm_paths, norm_path, f"{norm_base}_normal", w, h)
+        print(f"  [NORM] {norm_path.name} ({w * len(norm_paths)}x{h}, {frames}f)")
+
+    for fp in paths + glow_paths + norm_paths:
         try:
             fp.unlink()
         except OSError:
@@ -462,7 +517,7 @@ def _build_humanoid(
     shoulder_pads: str | None = None,
     mouth: str | None = "mouth_dark",
     stilts: bool = False,
-    frames: int = 4,
+    frames: int = 6,
     extras=None,
 ) -> None:
     if frames >= 6:
@@ -896,11 +951,11 @@ def _build_boss_forgemaster(P, frame: int) -> None:
 def _build_boss_wendigo(P, frame: int) -> None:
     """Frost Base Boss: tall gaunt frost beast with jagged cyan ice antlers & parka scraps!"""
     def acc(hx, tz, hz, b):
-        # Towering jagged cyan ice antlers!
+        # Towering jagged cyan ice antlers (thickened & rooted into main beam so tips stay solid at 48x54!)
         for side in (-1, 1):
-            _add_cone(f"ant_m_{side}", (hx - 0.08, side * 0.46, hz + 0.72), 0.12, 0.96, P["bone_antler"], rot=(side * 0.52, -0.18, 0), verts=5)
-            _add_cone(f"ant_t1_{side}", (hx - 0.04, side * 0.72, hz + 0.94), 0.08, 0.52, P["bone_antler"], rot=(side * 0.92, 0.10, 0), verts=5)
-            _add_cone(f"ant_t2_{side}", (hx + 0.08, side * 0.54, hz + 0.98), 0.08, 0.46, P["bone_antler"], rot=(side * 0.25, 0.35, 0), verts=5)
+            _add_cone(f"ant_m_{side}", (hx - 0.08, side * 0.42, hz + 0.62), 0.17, 0.94, P["bone_antler"], rot=(side * 0.48, -0.16, 0), verts=6)
+            _add_cone(f"ant_t1_{side}", (hx - 0.06, side * 0.66, hz + 0.80), 0.12, 0.56, P["bone_antler"], rot=(side * 0.84, 0.08, 0), verts=5)
+            _add_cone(f"ant_t2_{side}", (hx + 0.04, side * 0.50, hz + 0.86), 0.12, 0.50, P["bone_antler"], rot=(side * 0.24, 0.30, 0), verts=5)
         # Tattered orange expedition parka scraps draped across shoulders
         _add_box("scrap_l", (0.04, 0.52, tz + 0.08), (0.58, 0.24, 0.62), P["parka_orange"], rot=(0.2, 0.1, 0))
         _add_box("scrap_r", (0.04, -0.52, tz - 0.04), (0.52, 0.22, 0.54), P["parka_orange"], rot=(-0.2, -0.1, 0))
@@ -1132,38 +1187,53 @@ def main() -> None:
     scene = reset_scene()
     P = _init_palette()
 
+    # Check for --chars (re-render all characters, bosses & creatures with 3/4 view, 6f stride, glows & normals!)
+    chars_only = False
+    if "--" in sys.argv:
+        extra_args = sys.argv[sys.argv.index("--") + 1 :]
+        if "--chars" in extra_args:
+            chars_only = True
+
     if only_set is not None:
         if "player" in only_set:
             aim_camera(scene, ortho_scale=2.85, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
-            render_strip(scene, "player_strip", 32, 36, 6, lambda f: _build_player(P, f))
-            render_strip(scene, "player_roll", 32, 36, 1, lambda f: _build_player_roll(P, f))
+            render_strip(scene, "player_strip", 32, 36, 6, lambda f: _build_player(P, f), emit_normal=True)
+            aim_camera(scene, ortho_scale=2.85, target_z=1.08, tilt_deg=24.0, yaw_deg=-38.0)
+            render_strip(scene, "player_back_strip", 32, 36, 6, lambda f: _build_player(P, f), emit_normal=True)
+            aim_camera(scene, ortho_scale=2.85, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
+            render_strip(scene, "player_roll", 32, 36, 1, lambda f: _build_player_roll(P, f), emit_normal=True)
         if "shambler" in only_set:
             aim_camera(scene, ortho_scale=2.95, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
-            render_strip(scene, "shambler_strip", 32, 36, 6, lambda f: _build_shambler(P, f))
+            render_strip(scene, "shambler_strip", 32, 36, 6, lambda f: _build_shambler(P, f), emit_normal=True)
         if "boss_wrecker" in only_set:
             aim_camera(scene, ortho_scale=3.65, target_z=1.32, tilt_deg=24.0, yaw_deg=34.0)
-            render_strip(scene, "boss_wrecker_strip", 48, 54, 6, lambda f: _build_boss_wrecker(P, f), emit_glow=True)
+            render_strip(scene, "boss_wrecker_strip", 48, 54, 6, lambda f: _build_boss_wrecker(P, f), emit_glow=True, emit_normal=True)
+        if "boss_wendigo" in only_set:
+            aim_camera(scene, ortho_scale=3.95, target_z=1.54, tilt_deg=24.0, yaw_deg=34.0)
+            render_strip(scene, "boss_wendigo_strip", 48, 54, 6, lambda f: _build_boss_wendigo(P, f), emit_glow=True, emit_normal=True)
         print("[DEAD SECTOR] Targeted test upgrade complete!")
         return
 
-    # --- Player (front 3/4 view so headband, eyes, cap, bandolier & backpack read clearly!) ---
+    # --- Player (front-3/4 AND dedicated back-3/4 strips + normal maps!) ---
     aim_camera(scene, ortho_scale=2.85, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
-    render_strip(scene, "player_strip", 32, 36, 6, lambda f: _build_player(P, f))
-    render_strip(scene, "player_roll", 32, 36, 1, lambda f: _build_player_roll(P, f))
+    render_strip(scene, "player_strip", 32, 36, 6, lambda f: _build_player(P, f), emit_normal=True)
+    aim_camera(scene, ortho_scale=2.85, target_z=1.08, tilt_deg=24.0, yaw_deg=-38.0)
+    render_strip(scene, "player_back_strip", 32, 36, 6, lambda f: _build_player(P, f), emit_normal=True)
+    aim_camera(scene, ortho_scale=2.85, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
+    render_strip(scene, "player_roll", 32, 36, 1, lambda f: _build_player_roll(P, f), emit_normal=True)
 
-    # --- Standard Humanoids (32x36, front 3/4 tilt, distinct faces, hair, hoods & silhouettes!) ---
+    # --- Standard Humanoids (32x36, front-3/4 yaw=38, tilt=24, 6-frame stride + normal maps!) ---
     aim_camera(scene, ortho_scale=2.95, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
-    render_strip(scene, "shambler_strip", 32, 36, 6, lambda f: _build_shambler(P, f))
-    aim_camera(scene, ortho_scale=2.75, target_z=1.08, tilt_deg=26.0)
-    render_strip(scene, "runner_strip", 32, 36, 4, lambda f: _build_humanoid(
+    render_strip(scene, "shambler_strip", 32, 36, 6, lambda f: _build_shambler(P, f), emit_normal=True)
+    render_strip(scene, "runner_strip", 32, 36, 6, lambda f: _build_humanoid(
         P, f, skin="skin_zombie", shirt="shirt_red", pants="metal_dark",
         torso_w=0.84, torso_d=0.86, lean=0.30, hunch=0.14, arm_mode="sprint", eye="gold",
         extras=lambda hx, tz, hz, b: (
             _add_box("hair", (hx - 0.08, 0.0, hz + 0.28), (0.66, 0.68, 0.20), P["hair_dark"], bevel=0.05),
             _add_box("brow", (hx + 0.28, 0.0, hz + 0.18), (0.16, 0.56, 0.09), P["brow_shadow"]),
         ),
-    ))
-    render_strip(scene, "hazmat_strip", 32, 36, 4, lambda f: _build_humanoid(
+    ), emit_normal=True)
+    render_strip(scene, "hazmat_strip", 32, 36, 6, lambda f: _build_humanoid(
         P, f, skin="hazmat", shirt="hazmat", pants="hazmat", boots="metal_dark",
         eye="cyan_glow", mouth=None, angular_torso=True, bulky=1.06,
         extras=lambda hx, tz, hz, b: (
@@ -1173,16 +1243,16 @@ def main() -> None:
             _add_box("spec", (hx + 0.49, -0.14, hz + 0.14), (0.04, 0.18, 0.06), P["spec_white"]),
             _add_cyl("airtank", (-0.42, 0.0, tz + 0.08), 0.22, 0.62, P["metal_mid"], verts=10),
         ),
-    ), emit_glow=True)
-    render_strip(scene, "lab_runner_strip", 32, 36, 4, lambda f: _build_humanoid(
+    ), emit_glow=True, emit_normal=True)
+    render_strip(scene, "lab_runner_strip", 32, 36, 6, lambda f: _build_humanoid(
         P, f, skin="skin_drowned", shirt="shirt_white", pants="riot_navy",
         torso_w=0.82, torso_d=0.84, lean=0.32, hunch=0.16, arm_mode="sprint", eye="eye_red",
         extras=lambda hx, tz, hz, b: (
             _add_box("coat_tail", (-0.28, 0.0, tz - 0.36), (0.48, 0.72, 0.40), P["shirt_white"], rot=(0, 0.28, 0), bevel=0.06),
             _add_box("stain", (0.30, 0.10, tz + 0.04), (0.10, 0.28, 0.26), P["blood"]),
         ),
-    ))
-    render_strip(scene, "drowned_strip", 32, 36, 4, lambda f: _build_humanoid(
+    ), emit_normal=True)
+    render_strip(scene, "drowned_strip", 32, 36, 6, lambda f: _build_humanoid(
         P, f, skin="skin_drowned", shirt="gator", pants="riot_navy", arm_mode="shamble", hunch=0.10,
         extras=lambda hx, tz, hz, b: (
             _add_box("seaweed_cap", (hx - 0.08, 0.06, hz + 0.29), (0.68, 0.72, 0.22), P["moss"], bevel=0.06),
@@ -1190,8 +1260,8 @@ def main() -> None:
             _add_box("brow", (hx + 0.30, 0.0, hz + 0.20), (0.18, 0.58, 0.10), P["brow_shadow"]),
             _add_box("jaw_cut", (hx + 0.30, 0.0, hz - 0.22), (0.20, 0.40, 0.16), P["mouth_dark"]),
         ),
-    ))
-    render_strip(scene, "parka_strip", 32, 36, 4, lambda f: _build_humanoid(
+    ), emit_normal=True)
+    render_strip(scene, "parka_strip", 32, 36, 6, lambda f: _build_humanoid(
         P, f, skin="skin_ice", shirt="parka_orange", pants="riot_navy", bulky=1.08, mouth=None,
         extras=lambda hx, tz, hz, b: (
             _add_box("hood_shell", (hx - 0.14, 0.0, hz + 0.08), (0.86, 0.94, 0.92), P["parka_orange"], bevel=0.16),
@@ -1200,8 +1270,8 @@ def main() -> None:
             _add_box("goggles", (hx + 0.47, 0.0, hz + 0.10), (0.06, 0.46, 0.15), P["cyan_glow"]),
             _add_box("scarf", (hx + 0.28, 0.0, hz - 0.22), (0.34, 0.64, 0.20), P["riot_navy"], bevel=0.04),
         ),
-    ), emit_glow=True)
-    render_strip(scene, "clown_strip", 32, 36, 4, lambda f: _build_humanoid(
+    ), emit_glow=True, emit_normal=True)
+    render_strip(scene, "clown_strip", 32, 36, 6, lambda f: _build_humanoid(
         P, f, skin="skin_clown", shirt="shirt_white", pants="jeans", boots="shirt_red", eye="eye_red",
         extras=lambda hx, tz, hz, b: (
             _add_sphere("nose", (hx + 0.44, 0.0, hz - 0.02), (0.24, 0.24, 0.24), P["shirt_red"], segs=10),
@@ -1211,8 +1281,9 @@ def main() -> None:
             _add_sphere("btn1", (hx + 0.34, 0.0, tz + 0.08), (0.14, 0.14, 0.14), P["balloon_blu"], segs=8),
             _add_sphere("btn2", (hx + 0.34, 0.0, tz - 0.14), (0.14, 0.14, 0.14), P["gold"], segs=8),
         ),
-    ))
-    render_strip(scene, "outlaw_strip", 32, 36, 4, lambda f: _build_humanoid(
+    ), emit_normal=True)
+    aim_camera(scene, ortho_scale=3.15, target_z=1.12, tilt_deg=24.0, yaw_deg=38.0)
+    render_strip(scene, "outlaw_strip", 32, 36, 6, lambda f: _build_humanoid(
         P, f, skin="skin_zombie", shirt="jacket_tan", pants="jeans",
         extras=lambda hx, tz, hz, b: (
             _add_cyl("brim", (hx, 0.0, hz + 0.26), 0.62, 0.09, P["cap_brown"], verts=14),
@@ -1220,8 +1291,9 @@ def main() -> None:
             _add_box("band", (hx, 0.0, hz + 0.32), (0.55, 0.53, 0.09), P["leather"]),
             _add_box("bandana", (hx + 0.22, 0.0, hz - 0.20), (0.48, 0.64, 0.28), P["shirt_red"], bevel=0.05),
         ),
-    ))
-    render_strip(scene, "commuter_strip", 32, 36, 4, lambda f: _build_humanoid(
+    ), emit_normal=True)
+    aim_camera(scene, ortho_scale=2.95, target_z=1.08, tilt_deg=24.0, yaw_deg=38.0)
+    render_strip(scene, "commuter_strip", 32, 36, 6, lambda f: _build_humanoid(
         P, f, skin="skin_drowned", shirt="suit_dark", pants="metal_dark",
         extras=lambda hx, tz, hz, b: (
             _add_box("hair", (hx - 0.08, 0.0, hz + 0.28), (0.70, 0.72, 0.20), P["hair_dark"], bevel=0.05),
@@ -1232,10 +1304,10 @@ def main() -> None:
             _add_box("tie", (0.37, 0.0, tz + 0.00), (0.10, 0.15, 0.54), P["shirt_red"]),
             _add_box("case", (0.04, -0.62, tz - 0.30), (0.48, 0.18, 0.38), P["leather"], bevel=0.04),
         ),
-    ))
-    render_strip(scene, "sewer_zombie_strip", 32, 36, 4, lambda f: _build_humanoid(
+    ), emit_normal=True)
+    render_strip(scene, "sewer_zombie_strip", 32, 36, 6, lambda f: _build_humanoid(
         P, f, skin="skin_bog", shirt="gator", pants="wood_dark", lean=0.18, hunch=0.16, eye="acid_glow",
-    ))
+    ), emit_glow=True, emit_normal=True)
 
     # Armored Enemies (sharper geometric helmets & high-contrast specular bands!)
     for masked, suffix in ((True, "_strip"), (False, "_unmasked")):
@@ -1248,7 +1320,7 @@ def main() -> None:
                     _add_box("visor", (hx + 0.51, 0.0, hz + 0.08), (0.08, 0.54, 0.18), P["amber_glow"])
                     _add_box("spec", (hx + 0.48, -0.18, hz + 0.30), (0.10, 0.24, 0.08), P["spec_white"])
             _build_humanoid(P, f, skin="skin_zombie", shirt="apron_brown", pants="metal_dark", angular_torso=True, mouth=None if m else "mouth_dark", extras=acc)
-        render_strip(scene, f"welder{suffix}", 32, 36, 4 if masked else 1, make_welder, emit_glow=masked)
+        render_strip(scene, f"welder{suffix}", 32, 36, 6 if masked else 1, make_welder, emit_glow=masked, emit_normal=True)
 
         def make_miner(f, m=masked):
             def acc(hx, tz, hz, b):
@@ -1260,46 +1332,45 @@ def main() -> None:
                 _add_cyl("pick_h", (0.52, -0.60, tz + 0.05), 0.05, 1.05, P["wood_mid"], rot=(0.2, 0.55, 0), verts=6)
                 _add_box("pick_hd", (0.78, -0.62, tz + 0.44), (0.56, 0.14, 0.14), P["metal_bright"], rot=(0, 0.35, 0))
             _build_humanoid(P, f, skin="skin_zombie", shirt="shirt_grey", pants="jeans", extras=acc)
-        render_strip(scene, f"miner{suffix}", 32, 36, 4 if masked else 1, make_miner)
+        render_strip(scene, f"miner{suffix}", 32, 36, 6 if masked else 1, make_miner, emit_glow=masked, emit_normal=True)
 
         def make_riot(f, m=masked):
             def acc(hx, tz, hz, b):
                 _add_box("vest", (0.34, 0.0, tz + 0.04), (0.18, 0.78, 0.62), P["metal_dark"], bevel=0.05)
                 if m:
-                    # Rounded riot helmet with recessed curved front visor frame (no flat white side slab!)
                     _add_box("helm", (hx - 0.02, 0.0, hz + 0.14), (0.86, 0.88, 0.72), P["tire"], bevel=0.14)
                     _add_box("helm_lip", (hx + 0.30, 0.0, hz + 0.34), (0.34, 0.80, 0.14), P["metal_dark"], bevel=0.03)
                     _add_box("helm_hi", (hx - 0.02, 0.0, hz + 0.44), (0.52, 0.64, 0.08), P["metal_mid"])
-                    # Recessed visor cavity + curved slim cyan shield wrapped across front face
                     _add_box("v_recess", (hx + 0.35, 0.0, hz + 0.08), (0.14, 0.66, 0.28), P["eye_dark"])
                     _add_box("visor", (hx + 0.40, 0.0, hz + 0.08), (0.06, 0.54, 0.18), P["cyan_glow"])
                     _add_box("chin", (hx + 0.30, 0.0, hz - 0.18), (0.28, 0.64, 0.18), P["metal_dark"], bevel=0.04)
             _build_humanoid(P, f, skin="skin_zombie", shirt="riot_navy", pants="metal_dark", angular_torso=True, shoulder_pads="metal_dark", mouth=None if m else "mouth_dark", extras=acc)
-        render_strip(scene, f"riot_cop{suffix}", 32, 36, 4 if masked else 1, make_riot, emit_glow=masked)
+        render_strip(scene, f"riot_cop{suffix}", 32, 36, 6 if masked else 1, make_riot, emit_glow=masked, emit_normal=True)
 
     # Low Scrap Crawler
-    aim_camera(scene, ortho_scale=2.75, target_z=0.78, tilt_deg=30.0)
-    render_strip(scene, "crawler_strip", 32, 26, 4, lambda f: _build_humanoid(
+    aim_camera(scene, ortho_scale=2.85, target_z=0.78, tilt_deg=28.0, yaw_deg=38.0)
+    render_strip(scene, "crawler_strip", 32, 26, 6, lambda f: _build_humanoid(
         P, f, skin="skin_zombie", shirt="apron_brown", pants="metal_dark",
         tall=0.64, lean=0.40, hunch=0.22, eye="gold", arm_mode="sprint",
-    ))
+    ), emit_normal=True)
 
     # Bog & Bloated Toxic Brutes
-    aim_camera(scene, ortho_scale=3.05, target_z=1.12, tilt_deg=26.0)
-    render_strip(scene, "bog_strip", 34, 38, 4, lambda f: _build_humanoid(
+    aim_camera(scene, ortho_scale=3.20, target_z=1.14, tilt_deg=24.0, yaw_deg=36.0)
+    render_strip(scene, "bog_strip", 34, 38, 6, lambda f: _build_humanoid(
         P, f, skin="skin_bog", shirt="moss", pants="wood_dark", bulky=1.22, shoulder_pads="moss", eye="gold",
-    ))
-    render_strip(scene, "bloated_strip", 38, 40, 4, lambda f: _build_humanoid(
+    ), emit_normal=True)
+    aim_camera(scene, ortho_scale=3.30, target_z=1.14, tilt_deg=24.0, yaw_deg=36.0)
+    render_strip(scene, "bloated_strip", 38, 40, 6, lambda f: _build_humanoid(
         P, f, skin="skin_toxic", shirt="skin_toxic", pants="metal_dark", bulky=1.36, torso_w=1.16, torso_d=1.22, tall=1.06, eye="acid_glow",
         extras=lambda hx, tz, hz, b: [
             _add_sphere(f"boil_{k}", (0.58, (k - 1) * 0.40, tz + (0.14 if k == 1 else -0.06)), (0.38, 0.34, 0.34), P["acid_glow"], segs=10)
             for k in range(3)
         ],
-    ), emit_glow=True)
+    ), emit_glow=True, emit_normal=True)
 
     # Balloon Runner: 2x BIGGER balloons floated HIGH above head with visible taut strings!
-    aim_camera(scene, ortho_scale=4.20, target_z=1.74, tilt_deg=24.0)
-    render_strip(scene, "balloon_runner_strip", 34, 50, 4, lambda f: _build_humanoid(
+    aim_camera(scene, ortho_scale=4.35, target_z=1.74, tilt_deg=24.0, yaw_deg=36.0)
+    render_strip(scene, "balloon_runner_strip", 34, 50, 6, lambda f: _build_humanoid(
         P, f, skin="skin_zombie", shirt="jacket_tan", pants="metal_dark",
         torso_w=0.84, torso_d=0.86, lean=0.28, arm_mode="raised_r",
         extras=lambda hx, tz, hz, b: (
@@ -1310,42 +1381,38 @@ def main() -> None:
             _add_sphere("b2", (0.36, -0.18, hz + 1.94), (0.84, 0.84, 0.94), P["balloon_yel"], segs=14),
             _add_sphere("b3", (-0.02, -0.72, hz + 1.66), (0.78, 0.78, 0.88), P["balloon_blu"], segs=14),
         ),
-    ))
+    ), emit_normal=True)
 
     # Juggernaut: dark volcanic charcoal + bold glowing magma fissures across back, shoulders, forearms & chest!
-    aim_camera(scene, ortho_scale=3.55, target_z=1.22, tilt_deg=26.0)
-    render_strip(scene, "juggernaut_strip", 42, 44, 4, lambda f: _build_humanoid(
+    aim_camera(scene, ortho_scale=3.75, target_z=1.24, tilt_deg=24.0, yaw_deg=35.0)
+    render_strip(scene, "juggernaut_strip", 42, 44, 6, lambda f: _build_humanoid(
         P, f, skin="skin_magma", shirt="skin_magma", pants="tire",
         bulky=1.42, torso_w=1.18, tall=1.18, hunch=0.22,
         angular_torso=True, shoulder_pads="metal_dark", eye="lava_core", mouth="lava_glow",
         extras=lambda hx, tz, hz, b: (
-            # Bold jagged chest fissures (orange outer + hot yellow core)
             _add_box("fis1", (0.54, -0.18, tz + 0.18), (0.14, 0.14, 0.52), P["lava_glow"], rot=(0.68, 0.08, 0)),
             _add_box("fis1c", (0.57, -0.18, tz + 0.18), (0.09, 0.08, 0.36), P["lava_core"], rot=(0.68, 0.08, 0)),
             _add_box("fis2", (0.54, 0.22, tz - 0.10), (0.14, 0.14, 0.48), P["lava_glow"], rot=(-0.72, 0.08, 0)),
             _add_box("fis2c", (0.57, 0.22, tz - 0.10), (0.09, 0.08, 0.30), P["lava_core"], rot=(-0.72, 0.08, 0)),
-            # Prominent UPPER BACK magma X-fissures (clearly visible from 26 deg 3/4 view!)
             _add_box("bk_m1", (-0.54, -0.16, tz + 0.22), (0.16, 0.18, 0.62), P["lava_glow"], rot=(0.58, -0.12, 0)),
             _add_box("bk_c1", (-0.58, -0.16, tz + 0.22), (0.10, 0.09, 0.44), P["lava_core"], rot=(0.58, -0.12, 0)),
             _add_box("bk_m2", (-0.54, 0.18, tz + 0.08), (0.16, 0.18, 0.58), P["lava_glow"], rot=(-0.62, -0.12, 0)),
             _add_box("bk_c2", (-0.58, 0.18, tz + 0.08), (0.10, 0.09, 0.40), P["lava_core"], rot=(-0.62, -0.12, 0)),
-            # Upper shoulder/spine glowing vents & cracks
             _add_box("sh_crk_l", (0.06, 0.78, tz + 0.34), (0.44, 0.24, 0.14), P["lava_glow"], rot=(0.24, 0.38, 0.16)),
             _add_box("sh_core_l", (0.06, 0.84, tz + 0.38), (0.28, 0.14, 0.08), P["lava_core"], rot=(0.24, 0.38, 0.16)),
             _add_box("sh_crk_r", (0.06, -0.78, tz + 0.34), (0.44, 0.24, 0.14), P["lava_glow"], rot=(-0.24, 0.38, -0.16)),
             _add_box("sh_core_r", (0.06, -0.84, tz + 0.38), (0.28, 0.14, 0.08), P["lava_core"], rot=(-0.24, 0.38, -0.16)),
             _add_box("spine_v", (-0.36, 0.0, tz + 0.50), (0.34, 0.26, 0.16), P["lava_glow"]),
             _add_box("spine_vc", (-0.36, 0.0, tz + 0.56), (0.22, 0.14, 0.08), P["lava_core"]),
-            # Glowing molten forearm veins so silhouette pops against Smeltery floor
             _add_box("fa_l", (0.64, 0.82, tz - 0.02), (0.32, 0.16, 0.14), P["lava_glow"], rot=(0, -0.22, 0)),
             _add_box("fa_lc", (0.72, 0.86, tz + 0.00), (0.18, 0.10, 0.08), P["lava_core"], rot=(0, -0.22, 0)),
             _add_box("fa_r", (0.64, -0.82, tz - 0.10), (0.32, 0.16, 0.14), P["lava_glow"], rot=(0, 0.22, 0)),
             _add_box("fa_rc", (0.72, -0.86, tz - 0.08), (0.18, 0.10, 0.08), P["lava_core"], rot=(0, 0.22, 0)),
         ),
-    ), emit_glow=True)
+    ), emit_glow=True, emit_normal=True)
 
-    # Ice Brute: slate frost shoulders (no white blob!) + 4 distinct angled polygonal back crystal spikes!
-    render_strip(scene, "ice_brute_strip", 42, 44, 4, lambda f: _build_humanoid(
+    # Ice Brute: slate frost shoulders + 4 distinct angled polygonal back crystal spikes!
+    render_strip(scene, "ice_brute_strip", 42, 44, 6, lambda f: _build_humanoid(
         P, f, skin="skin_ice", shirt="skin_ice", pants="riot_navy",
         bulky=1.36, torso_w=1.14, tall=1.14, hunch=0.18,
         angular_torso=True, shoulder_pads="ice_armor", eye="ice_spike",
@@ -1354,14 +1421,13 @@ def main() -> None:
             _add_cone("cry_1", (-0.34, -0.18, tz + 0.90), 0.16, 0.88, P["ice_spike"], rot=(0.14, -0.34, 0), verts=5),
             _add_cone("cry_2", (-0.34, 0.22, tz + 0.86), 0.15, 0.80, P["ice_spike"], rot=(-0.18, -0.36, 0), verts=5),
             _add_cone("cry_3", (-0.30, 0.60, tz + 0.70), 0.14, 0.66, P["ice_spike"], rot=(-0.48, -0.42, 0), verts=5),
-            # Dark stone ridge bases creating crisp visual separation between crystal spikes
             _add_box("cry_gap1", (-0.30, -0.38, tz + 0.48), (0.20, 0.14, 0.24), P["riot_navy"]),
             _add_box("cry_gap2", (-0.30, 0.02, tz + 0.50), (0.20, 0.14, 0.24), P["riot_navy"]),
             _add_box("cry_gap3", (-0.30, 0.40, tz + 0.48), (0.20, 0.14, 0.24), P["riot_navy"]),
         ),
-    ), emit_glow=True)
+    ), emit_glow=True, emit_normal=True)
 
-    render_strip(scene, "prospector_strip", 42, 44, 4, lambda f: _build_humanoid(
+    render_strip(scene, "prospector_strip", 42, 44, 6, lambda f: _build_humanoid(
         P, f, skin="skin_zombie", shirt="shirt_white", pants="jeans",
         bulky=1.32, tall=1.14, angular_torso=True, shoulder_pads="apron_brown", eye="gold",
         extras=lambda hx, tz, hz, b: (
@@ -1371,9 +1437,9 @@ def main() -> None:
             _add_cyl("shov", (0.54, -0.68, tz - 0.02), 0.065, 1.85, P["wood_mid"], rot=(0.18, 0.16, 0), verts=6),
             _add_box("blade", (0.68, -0.82, tz - 0.84), (0.48, 0.16, 0.52), P["metal_bright"], bevel=0.03),
         ),
-    ))
+    ), emit_normal=True)
 
-    render_strip(scene, "electro_brute_strip", 42, 44, 4, lambda f: _build_humanoid(
+    render_strip(scene, "electro_brute_strip", 42, 44, 6, lambda f: _build_humanoid(
         P, f, skin="skin_electro", shirt="skin_electro", pants="metal_dark",
         bulky=1.40, torso_w=1.16, tall=1.16, hunch=0.20,
         angular_torso=True, shoulder_pads="metal_dark", eye="cyan_glow", mouth="cyan_glow",
@@ -1381,11 +1447,11 @@ def main() -> None:
             _add_cone(f"arc_{k}", (0.14, (-0.64 if k == 0 else 0.64), tz + 0.60), 0.18, 0.78, P["cyan_glow"], rot=(0.45 if k == 0 else -0.45, 0, 0), verts=5)
             for k in range(2)
         ],
-    ), emit_glow=True)
+    ), emit_glow=True, emit_normal=True)
 
-    # Strongman: THICK metallic barbell + bright weight-plate highlights cleanly separated from torso!
-    aim_camera(scene, ortho_scale=3.85, target_z=1.15, tilt_deg=26.0)
-    render_strip(scene, "strongman_strip", 48, 40, 4, lambda f: _build_humanoid(
+    # Strongman: THICK metallic barbell + bright weight-plate highlights cleanly framed at yaw=28!
+    aim_camera(scene, ortho_scale=4.20, target_z=1.16, tilt_deg=24.0, yaw_deg=28.0)
+    render_strip(scene, "strongman_strip", 48, 40, 6, lambda f: _build_humanoid(
         P, f, skin="skin_zombie", shirt="shirt_white", pants="shirt_red",
         bulky=1.28, tall=1.06, arm_mode="heavy_hold", eye="gold",
         extras=lambda hx, tz, hz, b: (
@@ -1397,11 +1463,11 @@ def main() -> None:
             _add_cyl("pl_r", (0.78, -1.24, tz + 0.28), 0.44, 0.24, P["metal_dark"], rot=(1.57, 0, 0), verts=12),
             _add_cyl("pl_r_hi", (0.78, -1.30, tz + 0.28), 0.28, 0.16, P["metal_bright"], rot=(1.57, 0, 0), verts=10),
         ),
-    ))
+    ), emit_normal=True)
 
-    # Tall Stilt-Walker Ringmaster Boss (+ glowing golden cane, 40x56 commanding scale!)
-    aim_camera(scene, ortho_scale=3.80, target_z=1.52, tilt_deg=24.0)
-    render_strip(scene, "ringmaster_strip", 40, 56, 4, lambda f: _build_humanoid(
+    # Tall Stilt-Walker Ringmaster Boss (+ glowing amber cane + glow strip + normal map!)
+    aim_camera(scene, ortho_scale=4.05, target_z=1.54, tilt_deg=24.0, yaw_deg=34.0)
+    render_strip(scene, "ringmaster_strip", 40, 56, 6, lambda f: _build_humanoid(
         P, f, skin="skin_zombie", shirt="shirt_red", pants="metal_dark", tall=1.10, stilts=True, eye="gold",
         extras=lambda hx, tz, hz, b: (
             _add_box("vest", (0.34, 0.0, tz + 0.02), (0.14, 0.56, 0.66), P["gold"]),
@@ -1410,22 +1476,41 @@ def main() -> None:
             _add_cyl("ribbon", (hx, 0.0, hz + 0.35), 0.375, 0.12, P["shirt_red"], verts=14),
             _add_cyl("cane", (0.56, -0.66, tz + 0.12), 0.055, 1.88, P["amber_glow"], rot=(0.14, 0.32, 0), verts=8),
         ),
-    ))
+    ), emit_glow=True, emit_normal=True)
 
-    # --- 8 Sector Bosses (scaled up 1.5x-1.75x with tighter ortho framing so every boss dominates the screen!) ---
+    # --- ALL 8 Sector Bosses (front-3/4, 6-frame stride, emissive glow strips + normal maps!) ---
     aim_camera(scene, ortho_scale=3.65, target_z=1.32, tilt_deg=24.0, yaw_deg=34.0)
-    render_strip(scene, "boss_wrecker_strip", 48, 54, 6, lambda f: _build_boss_wrecker(P, f), emit_glow=True)
-    render_strip(scene, "boss_specimen_zero_strip", 48, 54, 4, lambda f: _build_boss_specimen(P, f), emit_glow=True)
-    aim_camera(scene, ortho_scale=3.40, target_z=1.34, tilt_deg=26.0)
-    render_strip(scene, "boss_forgemaster_strip", 48, 54, 4, lambda f: _build_boss_forgemaster(P, f), emit_glow=True)
-    render_strip(scene, "boss_conductor_strip", 48, 54, 4, lambda f: _build_boss_conductor(P, f), emit_glow=True)
-    aim_camera(scene, ortho_scale=3.60, target_z=1.50, tilt_deg=24.0)
-    render_strip(scene, "boss_wendigo_strip", 48, 54, 4, lambda f: _build_boss_wendigo(P, f), emit_glow=True)
-    aim_camera(scene, ortho_scale=3.05, target_z=1.20, tilt_deg=26.0)
-    render_strip(scene, "boss_deadeye_strip", 38, 44, 4, lambda f: _build_boss_deadeye(P, f), emit_glow=True)
-    render_strip(scene, "boss_boomer_strip", 38, 44, 4, lambda f: _build_boss_boomer(P, f), emit_glow=True)
-    aim_camera(scene, ortho_scale=4.35, target_z=0.58, tilt_deg=44.0)
-    render_strip(scene, "boss_bonejaw_strip", 68, 36, 2, lambda f: _build_boss_bonejaw(P, f), emit_glow=True)
+    render_strip(scene, "boss_wrecker_strip", 48, 54, 6, lambda f: _build_boss_wrecker(P, f), emit_glow=True, emit_normal=True)
+    aim_camera(scene, ortho_scale=3.85, target_z=1.34, tilt_deg=24.0, yaw_deg=34.0)
+    render_strip(scene, "boss_specimen_zero_strip", 48, 54, 6, lambda f: _build_boss_specimen(P, f), emit_glow=True, emit_normal=True)
+    aim_camera(scene, ortho_scale=3.85, target_z=1.38, tilt_deg=24.0, yaw_deg=32.0)
+    render_strip(scene, "boss_forgemaster_strip", 48, 54, 6, lambda f: _build_boss_forgemaster(P, f), emit_glow=True, emit_normal=True)
+    aim_camera(scene, ortho_scale=3.85, target_z=1.38, tilt_deg=24.0, yaw_deg=34.0)
+    render_strip(scene, "boss_conductor_strip", 48, 54, 6, lambda f: _build_boss_conductor(P, f), emit_glow=True, emit_normal=True)
+    aim_camera(scene, ortho_scale=3.95, target_z=1.54, tilt_deg=24.0, yaw_deg=34.0)
+    render_strip(scene, "boss_wendigo_strip", 48, 54, 6, lambda f: _build_boss_wendigo(P, f), emit_glow=True, emit_normal=True)
+    aim_camera(scene, ortho_scale=3.35, target_z=1.22, tilt_deg=24.0, yaw_deg=34.0)
+    render_strip(scene, "boss_deadeye_strip", 38, 44, 6, lambda f: _build_boss_deadeye(P, f), emit_glow=True, emit_normal=True)
+    render_strip(scene, "boss_boomer_strip", 38, 44, 6, lambda f: _build_boss_boomer(P, f), emit_glow=True, emit_normal=True)
+    aim_camera(scene, ortho_scale=4.55, target_z=0.58, tilt_deg=38.0, yaw_deg=18.0)
+    render_strip(scene, "boss_bonejaw_strip", 68, 36, 2, lambda f: _build_boss_bonejaw(P, f), emit_glow=True, emit_normal=True)
+
+    # Swamp Witch (front-3/4, 6-frame stride, pointed hat, glowing green aura staff!)
+    aim_camera(scene, ortho_scale=3.20, target_z=1.22, tilt_deg=24.0, yaw_deg=36.0)
+    render_strip(scene, "swamp_witch_strip", 32, 36, 6, lambda f: _build_humanoid(
+        P, f, skin="skin_drowned", shirt="witch_robe", pants="witch_robe", boots="tire",
+        arm_mode="idle", eye="witch_glow", mouth=None,
+        extras=lambda hx, tz, hz, b: (
+            _add_cyl("hat_brim", (hx, 0.0, hz + 0.28), 0.66, 0.08, P["witch_robe"], verts=14),
+            _add_cone("hat_top", (hx - 0.06, 0.0, hz + 0.66), 0.36, 0.78, P["witch_robe"], rot=(0, -0.22, 0), verts=10),
+            _add_cyl("staff", (0.44, -0.60, tz + 0.14), 0.06, 1.85, P["wood_dark"], rot=(0.08, 0.12, 0), verts=6),
+            _add_sphere("orb", (0.54, -0.66, hz + 0.34), (0.26, 0.26, 0.26), P["witch_glow"], segs=10),
+        ),
+    ), emit_glow=True, emit_normal=True)
+
+    if chars_only:
+        print("[DEAD SECTOR] Finished exporting ALL upgraded 3/4 character strips, glows & normal maps!")
+        return
 
     # Elongated Creature Sprites!
     aim_camera(scene, ortho_scale=3.45, target_z=0.48, tilt_deg=44.0)

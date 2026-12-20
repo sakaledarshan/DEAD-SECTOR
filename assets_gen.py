@@ -1768,12 +1768,16 @@ def _build_pickups() -> dict[str, pygame.Surface]:
 @dataclass
 class AssetBank:
     player_frames: list[pygame.Surface] = field(default_factory=list)
+    player_back_frames: list[pygame.Surface] = field(default_factory=list)
+    player_normals: list[pygame.Surface] = field(default_factory=list)
+    player_back_normals: list[pygame.Surface] = field(default_factory=list)
     player_roll: pygame.Surface | None = None
     world_weapons: dict[str, pygame.Surface] = field(default_factory=dict)
     hud_weapons: dict[str, pygame.Surface] = field(default_factory=dict)
     enemy_anims: dict[str, list[pygame.Surface]] = field(default_factory=dict)
     enemy_flashes: dict[str, list[pygame.Surface]] = field(default_factory=dict)
     enemy_glows: dict[str, list[pygame.Surface]] = field(default_factory=dict)
+    enemy_normals: dict[str, list[pygame.Surface]] = field(default_factory=dict)
     enemy_extras: dict[str, pygame.Surface] = field(default_factory=dict)
     enemy_foot_pad: dict[str, int] = field(default_factory=dict)
     player_foot_pad: int = 2
@@ -1911,10 +1915,19 @@ def _apply_blender_overrides(bank: AssetBank) -> int:
             return load_strip(p, fw, outline=True, hero=hero)
         return None
 
-    # Player (32x36 low-tilt 3/4 view + hero rim highlight so survivor pops in dense hordes)
+    # Player (32x36 low-tilt 3/4 front & back views + hero rim highlight + normal maps!)
     pf = _try_strip("player_strip", 32, hero=True)
     if pf:
         bank.player_frames = pf
+    pbf = _try_strip("player_back_strip", 32, hero=True)
+    if pbf:
+        bank.player_back_frames = pbf
+    pn = adir / "player_normal.png"
+    if pn.exists():
+        bank.player_normals = load_strip(pn, 32, outline=False)
+    pbn = adir / "player_back_normal.png"
+    if pbn.exists():
+        bank.player_back_normals = load_strip(pbn, 32, outline=False)
     pr = _try_strip("player_roll", 32, hero=True)
     if pr:
         bank.player_roll = pr[0]
@@ -1945,6 +1958,9 @@ def _apply_blender_overrides(bank: AssetBank) -> int:
             # Keep glowing enemy hues saturated instead of clipping bright bases to white
             g_int = 0.48 if key in ("ice_brute", "juggernaut", "gator", "riot_cop") else 0.58
             bank.enemy_glows[key] = load_glow_strip(gp, fw, pad=1, intensity=g_int)
+        np_path = adir / f"{key}_normal.png"
+        if np_path.exists():
+            bank.enemy_normals[key] = load_strip(np_path, fw, outline=False)
 
     # Unmasked armored enemy variants
     for key in ("welder_unmasked", "miner_unmasked", "riot_cop_unmasked"):

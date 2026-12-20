@@ -3577,8 +3577,10 @@ class DeadSectorGame:
             sh = max(4, int(round(spr.get_height() * 0.82)))
             spr = pygame.transform.scale(spr, (sw, sh))
         else:
-            frame_idx = int(p.anim_time) % len(self.assets.player_frames)
-            spr = self.assets.player_frames[frame_idx]
+            use_back = bool(self.assets.player_back_frames) and math.sin(p.aim_angle) < -0.35
+            frames = self.assets.player_back_frames if use_back else self.assets.player_frames
+            frame_idx = int(p.anim_time) % len(frames)
+            spr = frames[frame_idx]
         if p.facing_left:
             spr = pygame.transform.flip(spr, True, False)
         if p.hurt_flash > 0:
