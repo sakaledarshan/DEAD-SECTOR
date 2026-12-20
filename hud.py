@@ -328,9 +328,9 @@ def draw_title_screen(
     t: float,
 ) -> tuple[list[pygame.Rect], pygame.Rect]:
     """Draws the animated arcade title overlay with interactive Biome Selector."""
-    # Dim veil so the live animated zombie arena shines through
+    # Darker veil so menus & text have crisp >7:1 contrast over the live animated arena
     veil = pygame.Surface((VIRTUAL_W, VIRTUAL_H), pygame.SRCALPHA)
-    veil.fill((10, 12, 18, 128))
+    veil.fill((8, 10, 16, 168))
     surf.blit(veil, (0, 0))
 
     f_title = assets.get_font(22)
@@ -338,16 +338,22 @@ def draw_title_screen(
     f_med = assets.get_font(10)
     f_sm = assets.get_font(8)
 
-    # Top title banner
-    _draw_text(surf, f_title, "DEAD SECTOR", VIRTUAL_W // 2 + 1, 28, (92, 18, 18), align="center", shadow=False)
-    _draw_text(surf, f_title, "DEAD SECTOR", VIRTUAL_W // 2, 26, COLOR_GOLD, align="center")
-    _draw_text(surf, f_sub, "16-BIT TOP-DOWN ZOMBIE ARCADE", VIRTUAL_W // 2, 54, COLOR_WHITE, align="center")
+    # Animated logo: subtle arcade flicker + crimson blood drips beneath letters
+    flick = COLOR_GOLD if (math.sin(t * 23.0) > -0.92) else (238, 148, 52)
+    _draw_text(surf, f_title, "DEAD SECTOR", VIRTUAL_W // 2 + 1, 28, (112, 18, 22), align="center", shadow=False)
+    _draw_text(surf, f_title, "DEAD SECTOR", VIRTUAL_W // 2, 26, flick, align="center")
+    for dx_d, phase in ((-54, 0.0), (-22, 1.3), (12, 2.7), (46, 0.8), (62, 2.1)):
+        drip_len = 2 + int(((t * 6.0 + phase * 3.0) % 7.0))
+        bx = VIRTUAL_W // 2 + dx_d
+        pygame.draw.rect(surf, (176, 26, 32), (bx, 47, 2, drip_len))
+        pygame.draw.rect(surf, (226, 48, 52), (bx, 47 + drip_len, 2, 2))
+    _draw_text(surf, f_sub, "16-BIT TOP-DOWN ZOMBIE ARCADE", VIRTUAL_W // 2, 55, COLOR_WHITE, align="center")
 
     if high_score > 0:
         _draw_text(surf, f_sm, f"BEST SCORE: {high_score:06,d}", VIRTUAL_W // 2, 68, (255, 224, 132), align="center")
 
     # Biome Selector cards (4x2 grid for all 8 sectors!)
-    _draw_text(surf, f_sm, "SELECT STARTING SECTOR  (CLICK OR 1-8 / ARROWS)", VIRTUAL_W // 2, 84, COLOR_GRAY, align="center")
+    _draw_text(surf, f_sm, "SELECT STARTING SECTOR  (CLICK OR 1-8 / ARROWS)", VIRTUAL_W // 2, 84, (212, 220, 232), align="center")
     card_rects: list[pygame.Rect] = []
     cw, ch = 108, 40
     gap_x, gap_y = 6, 8
@@ -372,9 +378,9 @@ def draw_title_screen(
         # Small color accent bar on left
         pygame.draw.rect(surf, b.accent_color, (rx + 2, ry + 2, 4, ch - 4))
         short_name = b.name.replace("DEAD ", "") if len(b.name) > 12 else b.name
-        _draw_px_text(surf, f"{i + 1}.{short_name}", rx + 9, ry + 7, COLOR_WHITE if selected else COLOR_GRAY)
+        _draw_px_text(surf, f"{i + 1}.{short_name}", rx + 9, ry + 7, COLOR_WHITE if selected else (218, 224, 236))
         _draw_px_text(surf, b.waves_label, rx + cw - 5, ry + 18, b.accent_color, align="right")
-        _draw_px_text(surf, b.short_desc[:18], rx + 9, ry + 28, (188, 198, 214))
+        _draw_px_text(surf, b.short_desc[:18], rx + 9, ry + 28, (202, 212, 226))
 
     # Pulsing START button
     pulse = 0.5 + 0.5 * (1.0 if int(t * 2.5) % 2 == 0 else 0.0)

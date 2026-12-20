@@ -19,7 +19,7 @@ from settings import (
     VIRTUAL_W,
 )
 
-COLOR_MUTED = (146, 156, 174)
+COLOR_MUTED = (188, 198, 214)
 PANEL_BG = (16, 20, 30)
 PANEL_HOVER = (28, 36, 52)
 
