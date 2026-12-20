@@ -298,7 +298,7 @@ def draw_hud(
     if turret_charges > 0:
         dep_bits.append(f"[T]T:{turret_charges}")
     dep_txt = ("  " + " ".join(dep_bits)) if dep_bits else ""
-    _draw_px_text(surf, f"[{player.weapon_idx + 1}] {w_lbl}{dep_txt}", icon_x - 5, 16, COLOR_CYAN if ev_info else COLOR_GRAY, align="right")
+    _draw_px_text(surf, f"[{player.weapon_idx + 1}] {w_lbl}{dep_txt}", min(icon_x - 5, gx - 4), 16, COLOR_CYAN if ev_info else COLOR_GRAY, align="right")
 
 
 def draw_crosshair(surf: pygame.Surface, x: int, y: int, reloading: bool = False, in_water: bool = False) -> None:

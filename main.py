@@ -65,6 +65,7 @@ from renderer import LightingRenderer
 from resource_manager import ResourceManager
 from save_system import load_save_data, persist_save_data
 from spawner import WaveSpawner
+from weapon_wheel import draw_weapon_wheel, wheel_slice_index
 
 from assets_gen import AssetBank, build_assets
 from audio_gen import AudioBank
@@ -219,6 +220,8 @@ class DeadSectorGame:
         self.mines: list[ProximityMine] = []
         self.decoys: list[DecoyBeacon] = []
         self.banish_mode: bool = False
+        self.weapon_wheel_open: bool = False
+        self.weapon_wheel_hover: int = -1
         self._run_ended_emitted: bool = False
         self.meta_tab: int = 0
         self.meta_tab_rects: list[pygame.Rect] = []
@@ -446,6 +449,8 @@ class DeadSectorGame:
         self.mines.clear()
         self.decoys.clear()
         self.banish_mode = False
+        self.weapon_wheel_open = False
+        self.weapon_wheel_hover = -1
         self._run_ended_emitted = False
         self.victory_shown = False
         self.difficulty = DIFFICULTIES[self.selected_diff_idx % len(DIFFICULTIES)]
@@ -849,6 +854,8 @@ class DeadSectorGame:
             )
 
     def _fire_weapon(self) -> None:
+        if self.weapon_wheel_open:
+            return
         p = self.player
         if p.in_water:
             if p.water_warn_cd <= 0:
@@ -1266,6 +1273,7 @@ class DeadSectorGame:
 
     def _trigger_game_over(self) -> None:
         self.state = STATE_GAME_OVER
+        self.weapon_wheel_open = False
         self.shake = 0.0
         self.hitstop = 0.0
         self.muzzle_world_light = 0.0
@@ -1362,12 +1370,16 @@ class DeadSectorGame:
                         pygame.mouse.set_visible(True)
                 elif self.state == STATE_PLAYING:
                     if ev.key in (pygame.K_p, pygame.K_ESCAPE):
-                        self.state = STATE_PAUSED
-                        self.shake = 0.0
-                        self.mouse_left_down = False
-                        self.shoot_buffer = 0.0
-                        self.pending_shoot = False
-                        pygame.mouse.set_visible(True)
+                        if self.weapon_wheel_open and ev.key == pygame.K_ESCAPE:
+                            self.weapon_wheel_open = False
+                        else:
+                            self.weapon_wheel_open = False
+                            self.state = STATE_PAUSED
+                            self.shake = 0.0
+                            self.mouse_left_down = False
+                            self.shoot_buffer = 0.0
+                            self.pending_shoot = False
+                            pygame.mouse.set_visible(True)
                     elif ev.key == pygame.K_r:
                         if not self.player.in_water and self.player.start_reload():
                             self.audio.play("reload", 0.7)
@@ -1390,14 +1402,25 @@ class DeadSectorGame:
                                 life=0.85,
                             )
                         )
-                    elif ev.key == pygame.K_1:
-                        self.player.switch_weapon(0)
-                    elif ev.key == pygame.K_2:
-                        self.player.switch_weapon(1)
-                    elif ev.key == pygame.K_3:
-                        self.player.switch_weapon(2)
-                    elif ev.key == pygame.K_4:
-                        self.player.switch_weapon(3)
+                    elif ev.key == pygame.K_q:
+                        self.weapon_wheel_open = True
+                        self.weapon_wheel_hover = self.player.weapon_idx
+                        self.mouse_left_down = False
+                        self.pending_shoot = False
+                        self.audio.play("ui_hover", 0.65)
+                    elif ev.key == pygame.K_i:
+                        self.weapon_wheel_open = not self.weapon_wheel_open
+                        self.weapon_wheel_hover = self.player.weapon_idx
+                        self.mouse_left_down = False
+                        self.pending_shoot = False
+                        self.audio.play("ui_hover", 0.65)
+                    elif pygame.K_1 <= ev.key <= pygame.K_9:
+                        idx = ev.key - pygame.K_1
+                        if idx < len(self.player.loadout):
+                            self.player.switch_weapon(idx)
+                            if self.weapon_wheel_open:
+                                self.weapon_wheel_open = False
+                                self.audio.play("ui", 0.55)
                     elif ev.key in (pygame.K_LSHIFT, pygame.K_RSHIFT):
                         keys = pygame.key.get_pressed()
                         mx = (keys[pygame.K_d] or keys[pygame.K_RIGHT]) - (keys[pygame.K_a] or keys[pygame.K_LEFT])
@@ -1454,13 +1477,27 @@ class DeadSectorGame:
                         self.state = STATE_TITLE
                         self._setup_title_demo(self.selected_biome_idx)
 
+            elif ev.type == pygame.KEYUP and self.state == STATE_PLAYING:
+                if ev.key == pygame.K_q and self.weapon_wheel_open:
+                    if 0 <= self.weapon_wheel_hover < len(self.player.loadout):
+                        self.player.switch_weapon(self.weapon_wheel_hover)
+                        self.audio.play("ui", 0.60)
+                    self.weapon_wheel_open = False
+
             elif ev.type == pygame.MOUSEWHEEL and self.state == STATE_PLAYING:
                 self.player.switch_weapon(self.player.weapon_idx - ev.y)
+                if self.weapon_wheel_open:
+                    self.weapon_wheel_hover = self.player.weapon_idx
 
             elif ev.type == pygame.MOUSEBUTTONUP:
                 if ev.button == 1:
                     self.mouse_left_down = False
                     self.wait_mouse_release = False
+                elif ev.button == 2 and self.state == STATE_PLAYING and self.weapon_wheel_open:
+                    if 0 <= self.weapon_wheel_hover < len(self.player.loadout):
+                        self.player.switch_weapon(self.weapon_wheel_hover)
+                        self.audio.play("ui", 0.60)
+                    self.weapon_wheel_open = False
 
             elif ev.type == pygame.MOUSEBUTTONDOWN:
                 vx, vy = self.screen_to_virtual(*ev.pos)
@@ -1521,7 +1558,18 @@ class DeadSectorGame:
                 elif self.state == STATE_BOSS_INTRO and ev.button == 1:
                     self.boss_intro.skip(self)
                 elif self.state == STATE_PLAYING:
-                    if ev.button == 1:
+                    if self.weapon_wheel_open and ev.button == 1:
+                        sl = wheel_slice_index(vx, vy, len(self.player.loadout))
+                        if 0 <= sl < len(self.player.loadout):
+                            self.player.switch_weapon(sl)
+                            self.audio.play("ui", 0.65)
+                        self.weapon_wheel_open = False
+                    elif ev.button == 2:
+                        self.weapon_wheel_open = True
+                        self.weapon_wheel_hover = self.player.weapon_idx
+                        self.mouse_left_down = False
+                        self.audio.play("ui_hover", 0.65)
+                    elif ev.button == 1:
                         self.mouse_left_down = True
                         self.pending_shoot = True
                         self.shoot_buffer = 0.14
@@ -2303,10 +2351,15 @@ class DeadSectorGame:
                 elif pu.kind == "weapon_crate":
                     unlocked = [w for w in EXTRA_WEAPONS if w.id in self.save.unlocked_weapons]
                     if unlocked:
-                        chosen_w = self.rng.choice(unlocked)
+                        unowned = [w for w in unlocked if all(lw.id != w.id for lw in p.loadout)]
+                        chosen_w = self.rng.choice(unowned if unowned else unlocked)
+                        already = any(lw.id == chosen_w.id for lw in p.loadout)
                         slot_i = p.equip_weapon(chosen_w, keep_active=True)
                         self._check_weapon_evolutions()
-                        self.texts.append(FloatingText(pu.x, pu.y - 14, f"[{slot_i + 1}] {chosen_w.hud_label}!", COLOR_CYAN, life=1.3))
+                        if already:
+                            self.texts.append(FloatingText(pu.x, pu.y - 14, f"{chosen_w.hud_label} +AMMO!", COLOR_CYAN, life=1.2))
+                        else:
+                            self.texts.append(FloatingText(pu.x, pu.y - 14, f"+[{slot_i + 1}] {chosen_w.hud_label}! (Q)", COLOR_CYAN, life=1.5))
                     else:
                         p.refill_ammo()
                         self.texts.append(FloatingText(pu.x, pu.y - 10, "+AMMO", COLOR_GOLD))
@@ -2435,6 +2488,7 @@ class DeadSectorGame:
                 self.state = STATE_VICTORY
             else:
                 self.state = STATE_WAVE_CLEAR
+            self.weapon_wheel_open = False
             self.shake = 0.0
             self.mouse_left_down = False
             self.shoot_buffer = 0.0
@@ -3873,7 +3927,12 @@ class DeadSectorGame:
                     draw_boss_health_bar(self.canvas, self.assets, active_bosses)
                     draw_boss_edge_indicators(self.canvas, active_bosses, self.cam_x, self.cam_y)
                 if self.wave_num == 1 and self.save.settings.get("show_hints", True):
-                    draw_tutorial_hint(self.canvas, "WASD MOVE | SHIFT DASH | R RELOAD | G GRENADE | E MINE | T TURRET")
+                    draw_tutorial_hint(self.canvas, "WASD MOVE | SHIFT DASH | R RELOAD | G FRAG | Q WEAPON WHEEL")
+                if self.weapon_wheel_open:
+                    hov = wheel_slice_index(self.mouse_virt[0], self.mouse_virt[1], len(self.player.loadout))
+                    if hov >= 0:
+                        self.weapon_wheel_hover = hov
+                    draw_weapon_wheel(self.canvas, self.assets, self.player, self.weapon_wheel_hover, self.time)
                 if self.boss_intro_timer > 0:
                     prog = 1.0 - (self.boss_intro_timer / 1.2)
                     draw_boss_intro_banner(self.canvas, self.assets, self.boss_intro_name, prog)
@@ -3991,7 +4050,10 @@ class DeadSectorGame:
                     self.player.iframe_timer = max(self.player.iframe_timer, 0.65)
                     self.state = STATE_PLAYING
             elif self.state == STATE_PLAYING:
-                self._update_playing(dt)
+                if self.weapon_wheel_open:
+                    self._update_playing(dt * 0.16)  # Tactical slow-mo while choosing from wheel!
+                else:
+                    self._update_playing(dt)
             self._render()
         pygame.quit()
 

@@ -158,10 +158,11 @@ class Player:
         return self.loadout
 
     def equip_weapon(self, spec: WeaponSpec, slot: int | None = None, keep_active: bool = False) -> int:
-        """Equips any WeaponSpec into the player's 4-slot loadout without overwriting slot 0 (Pistol).
+        """Adds or refills a WeaponSpec in the player's persistent run inventory.
 
-        When `keep_active=True`, the weapon is placed cleanly into a secondary slot
-        without switching the player's currently held gun automatically.
+        Never overwrites existing guns (Pistol, Shotgun, Rifle, Bat, or earlier crate finds).
+        When `keep_active=True`, the player keeps holding their current gun until they
+        select the new weapon from the Radial Weapon Wheel (`Q` / Middle-Click) or number keys.
         """
         for i, w in enumerate(self.loadout):
             if w.id == spec.id:
@@ -171,15 +172,16 @@ class Player:
                 self.reserves[i] = min(spec.max_reserve, self.reserves[i] + spec.ammo_pickup * 2)
                 return i
         if slot is None:
-            # Never overwrite slot 0 (Pistol/handgun) or slot 3 (melee bat);
-            # alternate secondary gun slots 1 <-> 2 cleanly.
-            target = self._crate_slot_toggle
-            self._crate_slot_toggle = 1 if self._crate_slot_toggle == 2 else 2
+            # Grow the inventory dynamically so every found crate weapon stays accessible!
+            self.loadout.append(spec)
+            self.mags.append(spec.mag_size)
+            self.reserves.append(spec.start_reserve)
+            target = len(self.loadout) - 1
         else:
             target = max(0, min(len(self.loadout) - 1, slot))
-        self.loadout[target] = spec
-        self.mags[target] = spec.mag_size
-        self.reserves[target] = spec.start_reserve
+            self.loadout[target] = spec
+            self.mags[target] = spec.mag_size
+            self.reserves[target] = spec.start_reserve
         if not keep_active:
             self.weapon_idx = target
             self.reloading = False
