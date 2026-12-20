@@ -30,6 +30,7 @@ class AIDirector:
     def __init__(self, rng: random.Random) -> None:
         self.rng = rng
         self.intensity: float = 0.25
+        self.drop_luck_bonus: float = 0.0
         self.phase: str = "BUILD"
         self.phase_timer: float = 0.0
         self.wave_identity: str = "STANDARD"
@@ -148,6 +149,7 @@ class AIDirector:
 
         adapt_spd = 0.92 if struggling else (1.06 if dominating else 1.0)
         drop_bonus = 0.45 if struggling else (0.0 if not dominating else -0.05)
+        self.drop_luck_bonus = drop_bonus
 
         return DirectorSnapshot(
             intensity=self.intensity,

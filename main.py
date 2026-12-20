@@ -232,6 +232,9 @@ class DeadSectorGame:
         self.title_daily_rect = pygame.Rect(0, 0, 0, 0)
         self.title_opt_rect = pygame.Rect(0, 0, 0, 0)
         self._apply_audio_settings()
+        self._wave_damage_taken: int = 0
+        self._wave_start_time: float = 0.0
+        self.wave_clear_bonus_txt: str = ""
         self.show_debug: bool = False
         self.show_level_debug: bool = False
         self.pressure_points: list[tuple[float, float]] = []
@@ -533,6 +536,8 @@ class DeadSectorGame:
 
     def _start_wave(self, wave_num: int) -> None:
         self.wave_num = wave_num
+        self._wave_damage_taken = 0
+        self._wave_start_time = self.time
         biome = biome_for_wave(wave_num, self.start_biome_idx)
         is_boss_wave = (wave_num % 3 == 0)
         self.spawn_queue = self.director.build_queue(biome.id, wave_num, self.difficulty, is_boss_wave)
@@ -724,6 +729,7 @@ class DeadSectorGame:
         if not took:
             return False
         self.bus.emit(EV_PLAYER_HIT, damage=eff_amt)
+        self._wave_damage_taken += eff_amt
         self.pressure_points.append((p.x, p.y))
         self.chroma_pulse = max(self.chroma_pulse, 0.75)
         self.camera.add_trauma(0.42)
@@ -1161,10 +1167,11 @@ class DeadSectorGame:
                     self.pickups.append(Pickup(e.x, e.y - 12, "weapon_crate"))
         elif drop_roll < 0.03 * self.perks.mods.luck_mult and any(w.id in self.save.unlocked_weapons for w in EXTRA_WEAPONS):
             self.pickups.append(Pickup(e.x, e.y, "weapon_crate"))
-        elif drop_roll < 0.16 * self.perks.mods.luck_mult:
+        elif drop_roll < 0.16 * self.perks.mods.luck_mult * (1.0 + self.director.drop_luck_bonus):
+            low_hp = self.player.hp <= self.player.max_hp * 0.5
             kind = self.rng.choices(
                 ["ammo", "medkit", "grenade", "overcharge"],
-                weights=[0.46, 0.26, 0.16, 0.12],
+                weights=[0.36, 0.44 if low_hp else 0.26, 0.14, 0.10],
                 k=1,
             )[0]
             self.pickups.append(Pickup(e.x, e.y, kind))
@@ -2360,6 +2367,19 @@ class DeadSectorGame:
         # Wave clear check!
         if not self.spawn_queue and not self.enemies:
             self.audio.play("wave_clear", 0.85)
+            # Partial wave-clear heal (+1 extra right before a boss wave!)
+            heal_amt = max(1, round(p.max_hp * 0.25)) + (1 if self.wave_num % 3 == 2 else 0)
+            p.hp = min(p.max_hp, p.hp + heal_amt)
+            # Skill-based wave bonuses: clear + flawless + speed!
+            clear_bonus = 250 * self.wave_num
+            no_dmg_bonus = 500 if self._wave_damage_taken == 0 else 0
+            elapsed = max(0.0, self.time - self._wave_start_time)
+            speed_bonus = max(0, int((45.0 - elapsed) * 15))
+            self.score += clear_bonus + no_dmg_bonus + speed_bonus
+            bits = [f"+{heal_amt} HP", f"+{clear_bonus + speed_bonus} PTS"]
+            if no_dmg_bonus > 0:
+                bits.append("NO-DMG +500!")
+            self.wave_clear_bonus_txt = "  ".join(bits)
             self.bus.emit(EV_WAVE_CLEARED, wave=self.wave_num)
             drafted = self.perks.draft(3)
             self.wave_clear_choices = drafted if drafted else self.rng.sample(UPGRADES, k=3)
@@ -2933,6 +2953,9 @@ class DeadSectorGame:
             oy = self.rng.uniform(-12, 12)
             x, y, _ = resolve_circle_world(sp[0] + ox, sp[1] + oy, 8.0, self.arena.obstacles)
         hp_scale = 1.0 + (self.wave_num - 1) * 0.08
+        if kind.startswith("boss_") or kind == "ringmaster":
+            if self.wave_num == 3:
+                hp_scale *= 0.85  # Soften first sector boss for fair curve!
         en = Enemy(kind, x, y, hp_scale=hp_scale, rng=self.rng)
         if en.spec.boss:
             self.meta.stats.boss_damaged_during_fight = False

@@ -435,8 +435,9 @@ def draw_wave_clear(
     f_sm = assets.get_font(8)
 
     _draw_text(surf, f_big, f"WAVE {wave_num:02d} CLEARED!", VIRTUAL_W // 2, 24, COLOR_GOLD, align="center")
-    sub = f"NEXT SECTOR: {next_biome_name}" if switching_biome else f"PREPARE FOR WAVE {wave_num + 1:02d}"
-    _draw_text(surf, f_sm, sub, VIRTUAL_W // 2, 44, COLOR_CYAN if switching_biome else COLOR_WHITE, align="center")
+    boss_next = (wave_num % 3 == 2)
+    sub = "!! BOSS INCOMING NEXT WAVE !!" if boss_next else (f"NEXT SECTOR: {next_biome_name}" if switching_biome else f"PREPARE FOR WAVE {wave_num + 1:02d}")
+    _draw_text(surf, f_sm, sub, VIRTUAL_W // 2, 44, COLOR_RED_BRIGHT if boss_next else (COLOR_CYAN if switching_biome else COLOR_WHITE), align="center")
     if banish_mode:
         _draw_px_text(surf, "BANISH MODE: PRESS 1 / 2 / 3 TO BANISH (B TO CANCEL)", VIRTUAL_W // 2, 60, COLOR_RED_BRIGHT, align="center")
     else:
