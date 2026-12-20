@@ -15,8 +15,17 @@ from animation_system import AnimationLibrary
 from camera import Camera
 from combat import apply_enemy_separation_fast
 from gpu_presenter import GPUPresenter
-from data_tables import DIFFICULTIES, PERKS, PerkSpec
+from data_tables import DIFFICULTIES, PERKS, PerkSpec, SURVIVORS
 from debug_overlay import draw_debug_overlay
+from screens import (
+    META_UPGRADE_DEFS,
+    SUPPLY_SHOP_ITEMS,
+    WEAPON_UNLOCK_COSTS,
+    draw_meta_hub,
+    draw_run_summary,
+    draw_supply_shop_bar,
+    meta_upgrade_cost,
+)
 from level_debug_overlay import draw_level_debug_overlay
 from level_validator import format_report_line
 from deployables import AutoTurret, DecoyBeacon, ProximityMine, draw_deployables, update_turrets
@@ -123,9 +132,12 @@ from settings import (
     PLAYER_MAX_GRENADES,
     STATE_BOSS_INTRO,
     STATE_GAME_OVER,
+    STATE_META_HUB,
+    STATE_OPTIONS,
     STATE_PAUSED,
     STATE_PLAYING,
     STATE_TITLE,
+    STATE_VICTORY,
     STATE_WAVE_CLEAR,
     UPGRADES,
     UpgradeSpec,
@@ -136,24 +148,6 @@ from settings import (
     WORLD_H,
     WORLD_W,
 )
-
-
-def _load_highscore() -> int:
-    try:
-        p = Path(HIGHSCORE_FILE)
-        if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            return max(0, int(data.get("high_score", 0)))
-    except Exception:
-        pass
-    return 0
-
-
-def _save_highscore(score: int) -> None:
-    try:
-        Path(HIGHSCORE_FILE).write_text(json.dumps({"high_score": int(score)}), encoding="utf-8")
-    except Exception:
-        pass
 
 
 class DeadSectorGame:
@@ -205,6 +199,13 @@ class DeadSectorGame:
         self.mines: list[ProximityMine] = []
         self.decoys: list[DecoyBeacon] = []
         self.banish_mode: bool = False
+        self._run_ended_emitted: bool = False
+        self.meta_tab: int = 0
+        self.meta_tab_rects: list[pygame.Rect] = []
+        self.meta_buy_actions: list[tuple[pygame.Rect, str, str]] = []
+        self.meta_back_rect = pygame.Rect(0, 0, 0, 0)
+        self.title_meta_rect = pygame.Rect(0, 0, 0, 0)
+        self.shop_actions: list[tuple[pygame.Rect, str, int]] = []
         self.show_debug: bool = False
         self.show_level_debug: bool = False
         self.pressure_points: list[tuple[float, float]] = []
@@ -214,7 +215,7 @@ class DeadSectorGame:
         self.particle_pool: ObjectPool[Particle] = ObjectPool(512)
         self.casing_pool: ObjectPool[ShellCasing] = ObjectPool(256)
 
-        self.high_score = _load_highscore()
+        self.high_score = self.save.high_score
         self.new_best = False
         self.running = True
         self.time = 0.0
@@ -402,12 +403,15 @@ class DeadSectorGame:
         self.mines.clear()
         self.decoys.clear()
         self.banish_mode = False
+        self._run_ended_emitted = False
         self.player = Player(*self.arena.player_spawn)
         # Apply permanent meta upgrades safely
         self.player.max_hp += min(6, self.save.meta_upgrades.get("max_hp", 0))
         self.player.hp = self.player.max_hp
         self.player.max_grenades = PLAYER_MAX_GRENADES
         self.player.grenades = min(self.player.max_grenades, self.player.grenades + self.save.meta_upgrades.get("start_grenades", 0))
+        self.perks.mods.luck_mult += 0.12 * self.save.meta_upgrades.get("loot_luck", 0)
+        self.perks.mods.xp_mult += 0.15 * self.save.meta_upgrades.get("xp_gain", 0)
         self._load_biome_for_wave(self.wave_num, reset_pos=True)
         self._start_wave(self.wave_num)
         self.state = STATE_PLAYING
@@ -1059,6 +1063,63 @@ class DeadSectorGame:
             )[0]
             self.pickups.append(Pickup(e.x, e.y, kind))
 
+    def _emit_run_end_once(self) -> None:
+        if self._run_ended_emitted:
+            return
+        self._run_ended_emitted = True
+        self.bus.emit(EV_RUN_ENDED, score=self.score, scrap_mult=self.difficulty.scrap_mult)
+        if self.score > self.high_score:
+            self.high_score = self.score
+            self.new_best = True
+        self.save.high_score = max(self.save.high_score, self.high_score)
+        persist_save_data(self.save)
+
+    def _buy_meta_item(self, kind: str, key: str) -> bool:
+        if kind == "upgrade":
+            max_lvl = next((ml for k, _, _, _, ml in META_UPGRADE_DEFS if k == key), 0)
+            lvl = self.save.meta_upgrades.get(key, 0)
+            cost = meta_upgrade_cost(key, lvl)
+            if lvl < max_lvl and self.save.scrap >= cost:
+                self.save.scrap -= cost
+                self.save.meta_upgrades[key] = lvl + 1
+                persist_save_data(self.save)
+                self.audio.play("pickup", 0.85)
+                return True
+        elif kind == "survivor":
+            sv = next((s for s in SURVIVORS if s.id == key), None)
+            if sv and sv.id not in self.save.unlocked_characters and self.save.scrap >= sv.unlock_cost:
+                self.save.scrap -= sv.unlock_cost
+                self.save.unlocked_characters.append(sv.id)
+                persist_save_data(self.save)
+                self.audio.play("pickup", 0.90)
+                return True
+        elif kind == "weapon":
+            cost = WEAPON_UNLOCK_COSTS.get(key, 150)
+            if key not in self.save.unlocked_weapons and self.save.scrap >= cost:
+                self.save.scrap -= cost
+                self.save.unlocked_weapons.append(key)
+                persist_save_data(self.save)
+                self.audio.play("pickup", 0.90)
+                return True
+        self.audio.play("ui", 0.35)
+        return False
+
+    def _buy_shop_item(self, item_id: str, cost: int) -> bool:
+        if self.perks.cash < cost:
+            self.audio.play("ui", 0.35)
+            return False
+        self.perks.cash -= cost
+        if item_id == "ammo":
+            self.player.refill_ammo()
+        elif item_id == "grenade":
+            self.player.grenades = min(self.player.max_grenades, self.player.grenades + 1)
+        elif item_id == "medkit":
+            self.player.hp = min(self.player.max_hp, self.player.hp + 2)
+        elif item_id == "reroll":
+            self.perks.rerolls_left += 1
+        self.audio.play("pickup", 0.80)
+        return True
+
     def _trigger_game_over(self) -> None:
         self.state = STATE_GAME_OVER
         self.shake = 0.0
@@ -1070,14 +1131,8 @@ class DeadSectorGame:
         self.pending_shoot = False
         self.audio.stop_ambient()
         self.audio.play("game_over", 0.85)
-        self.bus.emit(EV_RUN_ENDED, score=self.score, scrap_mult=self.difficulty.scrap_mult)
+        self._emit_run_end_once()
         pygame.mouse.set_visible(True)
-        if self.score > self.high_score:
-            self.high_score = self.score
-            self.new_best = True
-            _save_highscore(self.high_score)
-        self.save.high_score = max(self.save.high_score, self.high_score)
-        persist_save_data(self.save)
 
     # ------------------------------------------------------------------
     # Event handling
@@ -1121,8 +1176,18 @@ class DeadSectorGame:
                     elif pygame.K_1 <= ev.key <= pygame.K_8:
                         self._setup_title_demo(ev.key - pygame.K_1)
                         self.audio.play("ui", 0.6)
+                    elif ev.key == pygame.K_h:
+                        self.state = STATE_META_HUB
+                        self.audio.play("ui", 0.65)
                     elif ev.key in (pygame.K_RETURN, pygame.K_SPACE):
                         self.start_new_run()
+                elif self.state == STATE_META_HUB:
+                    if ev.key in (pygame.K_ESCAPE, pygame.K_h):
+                        self.state = STATE_TITLE
+                        self.audio.play("ui", 0.55)
+                    elif ev.key == pygame.K_TAB:
+                        self.meta_tab = (self.meta_tab + 1) % 3
+                        self.audio.play("ui", 0.55)
                 elif self.state == STATE_BOSS_INTRO:
                     if ev.key in (pygame.K_SPACE, pygame.K_RETURN):
                         self.boss_intro.skip(self)
@@ -1195,13 +1260,20 @@ class DeadSectorGame:
                                 self.audio.play("ui", 0.72)
                             else:
                                 self._apply_upgrade(chosen)
+                    elif ev.key in (pygame.K_4, pygame.K_5, pygame.K_6, pygame.K_7):
+                        si = ev.key - pygame.K_4
+                        if si < len(SUPPLY_SHOP_ITEMS):
+                            it_id, _, it_cost, _ = SUPPLY_SHOP_ITEMS[si]
+                            self._buy_shop_item(it_id, it_cost)
                 elif self.state == STATE_PAUSED:
                     if ev.key in (pygame.K_p, pygame.K_ESCAPE):
                         self.state = STATE_PLAYING
                         pygame.mouse.set_visible(False)
                     elif ev.key == pygame.K_r:
+                        self._emit_run_end_once()
                         self.start_new_run()
                     elif ev.key == pygame.K_q:
+                        self._emit_run_end_once()
                         self.state = STATE_TITLE
                         self.audio.stop_ambient()
                         self._setup_title_demo(self.selected_biome_idx)
@@ -1229,8 +1301,24 @@ class DeadSectorGame:
                             self._setup_title_demo(i)
                             self.audio.play("ui", 0.6)
                             break
-                    if self.title_play_rect.collidepoint(vx, vy):
+                    if self.title_meta_rect.collidepoint(vx, vy):
+                        self.state = STATE_META_HUB
+                        self.audio.play("ui", 0.65)
+                    elif self.title_play_rect.collidepoint(vx, vy):
                         self.start_new_run()
+                elif self.state == STATE_META_HUB and ev.button == 1:
+                    if self.meta_back_rect.collidepoint(vx, vy):
+                        self.state = STATE_TITLE
+                        self.audio.play("ui", 0.55)
+                    for i, tr in enumerate(self.meta_tab_rects):
+                        if tr.collidepoint(vx, vy):
+                            self.meta_tab = i
+                            self.audio.play("ui", 0.55)
+                            break
+                    for br, bkind, bkey in self.meta_buy_actions:
+                        if br.collidepoint(vx, vy):
+                            self._buy_meta_item(bkind, bkey)
+                            break
                 elif self.state == STATE_BOSS_INTRO and ev.button == 1:
                     self.boss_intro.skip(self)
                 elif self.state == STATE_PLAYING:
@@ -1253,6 +1341,10 @@ class DeadSectorGame:
                                 self.audio.play("ui", 0.72)
                             else:
                                 self._apply_upgrade(chosen)
+                            break
+                    for sr, s_id, s_cost in self.shop_actions:
+                        if sr.collidepoint(vx, vy):
+                            self._buy_shop_item(s_id, s_cost)
                             break
                 elif self.state == STATE_GAME_OVER and ev.button == 1:
                     if self.over_retry_rect.collidepoint(vx, vy):
@@ -2667,6 +2759,8 @@ class DeadSectorGame:
             x, y, _ = resolve_circle_world(sp[0] + ox, sp[1] + oy, 8.0, self.arena.obstacles)
         hp_scale = 1.0 + (self.wave_num - 1) * 0.08
         en = Enemy(kind, x, y, hp_scale=hp_scale, rng=self.rng)
+        if en.spec.boss:
+            self.meta.stats.boss_damaged_during_fight = False
         if en.spec.boss and (not self.headless) and (not self.boss_intro.active):
             intro_spec = get_boss_intro_spec(kind)
             if intro_spec is not None:
@@ -3459,6 +3553,18 @@ class DeadSectorGame:
             self.title_card_rects, self.title_play_rect = draw_title_screen(
                 self.canvas, self.assets, self.selected_biome_idx, self.high_score, self.time
             )
+            # Crisp META HUB shortcut button top-right of title screen
+            self.title_meta_rect = pygame.Rect(VIRTUAL_W - 96, 6, 88, 16)
+            hov_m = self.title_meta_rect.collidepoint(*self.mouse_virt)
+            pygame.draw.rect(self.canvas, (26, 34, 48) if hov_m else (16, 20, 30), self.title_meta_rect)
+            pygame.draw.rect(self.canvas, COLOR_GOLD if hov_m else COLOR_CYAN, self.title_meta_rect, 1)
+            f_tiny = self.assets.get_font(8)
+            lbl_s = f_tiny.render("META HUB [H]", False, COLOR_GOLD if hov_m else COLOR_WHITE)
+            self.canvas.blit(lbl_s, (self.title_meta_rect.centerx - lbl_s.get_width() // 2, self.title_meta_rect.y + 4))
+        elif self.state == STATE_META_HUB:
+            self.meta_tab_rects, self.meta_buy_actions, self.meta_back_rect = draw_meta_hub(
+                self.canvas, self.assets, self.save, self.meta_tab, self.mouse_virt
+            )
         else:
             remaining = len(self.enemies) + len(self.spawn_queue)
             draw_hud(
@@ -3540,12 +3646,13 @@ class DeadSectorGame:
                     self.wave_clear_choices, hover,
                     perks=self.perks, banish_mode=self.banish_mode,
                 )
+                self.shop_actions = draw_supply_shop_bar(self.canvas, self.assets, self.perks.cash, self.mouse_virt)
             elif self.state == STATE_PAUSED:
                 draw_pause_overlay(self.canvas, self.assets)
             elif self.state == STATE_GAME_OVER:
-                self.over_retry_rect, self.over_title_rect = draw_game_over(
+                self.over_retry_rect, self.over_title_rect = draw_run_summary(
                     self.canvas, self.assets, self.score, self.high_score,
-                    self.new_best, self.wave_num, self.kills,
+                    self.new_best, self.wave_num, self.meta.stats, self.mouse_virt,
                 )
 
         # Present 480x270 canvas via optional ModernGL shaders or nearest-neighbor SW fallback!

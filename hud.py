@@ -421,19 +421,19 @@ def draw_wave_clear(
     f_med = assets.get_font(10)
     f_sm = assets.get_font(8)
 
-    _draw_text(surf, f_big, f"WAVE {wave_num:02d} CLEARED!", VIRTUAL_W // 2, 32, COLOR_GOLD, align="center")
+    _draw_text(surf, f_big, f"WAVE {wave_num:02d} CLEARED!", VIRTUAL_W // 2, 24, COLOR_GOLD, align="center")
     sub = f"NEXT SECTOR: {next_biome_name}" if switching_biome else f"PREPARE FOR WAVE {wave_num + 1:02d}"
-    _draw_text(surf, f_sm, sub, VIRTUAL_W // 2, 54, COLOR_CYAN if switching_biome else COLOR_WHITE, align="center")
+    _draw_text(surf, f_sm, sub, VIRTUAL_W // 2, 44, COLOR_CYAN if switching_biome else COLOR_WHITE, align="center")
     if banish_mode:
-        _draw_px_text(surf, "BANISH MODE: PRESS 1 / 2 / 3 TO BANISH (B TO CANCEL)", VIRTUAL_W // 2, 72, COLOR_RED_BRIGHT, align="center")
+        _draw_px_text(surf, "BANISH MODE: PRESS 1 / 2 / 3 TO BANISH (B TO CANCEL)", VIRTUAL_W // 2, 60, COLOR_RED_BRIGHT, align="center")
     else:
-        _draw_px_text(surf, "PICK PERK: CLICK OR 1 / 2 / 3", VIRTUAL_W // 2, 72, COLOR_GRAY, align="center")
+        _draw_px_text(surf, "PICK PERK: CLICK OR 1 / 2 / 3", VIRTUAL_W // 2, 60, COLOR_GRAY, align="center")
 
     rects: list[pygame.Rect] = []
-    cw, ch = 136, 112
+    cw, ch = 136, 108
     gap = 12
     sx = (VIRTUAL_W - (cw * 3 + gap * 2)) // 2
-    sy = 88
+    sy = 76
 
     for i, upg in enumerate(choices):
         rect = pygame.Rect(sx + i * (cw + gap), sy, cw, ch)
@@ -478,7 +478,7 @@ def draw_wave_clear(
         surf,
         f"[R] REROLL ({rerolls})    [B] BANISH {'ON' if banish_mode else 'OFF'}",
         VIRTUAL_W // 2,
-        214,
+        196,
         COLOR_GOLD if rerolls > 0 else COLOR_GRAY,
         align="center",
     )
