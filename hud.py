@@ -188,6 +188,8 @@ def draw_hud(
     muted: bool,
     auto_fire: bool = False,
     combo: int = 0,
+    mine_charges: int = 0,
+    turret_charges: int = 0,
 ) -> None:
     """Draws the iconic 26 px dark slate top arcade HUD bar."""
     pygame.draw.rect(surf, HUD_BG, (0, 0, VIRTUAL_W, HUD_H))
@@ -264,14 +266,20 @@ def draw_hud(
         ammo_col = COLOR_WHITE if player.mag > 0 else COLOR_RED_BRIGHT
     _draw_text(surf, f_hud, ammo_txt, icon_x - 5, 3, ammo_col, align="right")
 
-    # Grenade icons & active weapon indicator
+    # Grenade icons & active weapon indicator + optional mine/turret charges
     gr_icon = assets.hud_weapons.get("grenade")
     gx = VIRTUAL_W - 8
     for i in range(player.grenades):
         if gr_icon:
             surf.blit(gr_icon, (gx - gr_icon.get_width(), 13))
         gx -= 8
-    _draw_px_text(surf, f"[{player.weapon_idx + 1}] {w.hud_label}", icon_x - 5, 16, COLOR_GRAY, align="right")
+    dep_bits = []
+    if mine_charges > 0:
+        dep_bits.append(f"[E]M:{mine_charges}")
+    if turret_charges > 0:
+        dep_bits.append(f"[T]T:{turret_charges}")
+    dep_txt = ("  " + " ".join(dep_bits)) if dep_bits else ""
+    _draw_px_text(surf, f"[{player.weapon_idx + 1}] {w.hud_label}{dep_txt}", icon_x - 5, 16, COLOR_GRAY, align="right")
 
 
 def draw_crosshair(surf: pygame.Surface, x: int, y: int, reloading: bool = False, in_water: bool = False) -> None:
@@ -376,45 +384,104 @@ def draw_title_screen(
     return card_rects, play_rect
 
 
+_RARITY_COLORS: dict[str, tuple[int, int, int]] = {
+    "COMMON": (196, 202, 212),
+    "UNCOMMON": (108, 224, 118),
+    "RARE": (88, 178, 248),
+    "EPIC": (196, 112, 252),
+    "LEGENDARY": (255, 198, 66),
+}
+
+_CATEGORY_TAG: dict[str, str] = {
+    "OFFENSE": "OFF",
+    "DEFENSE": "DEF",
+    "MOBILITY": "MOB",
+    "EXPLOSIVE": "EXP",
+    "ELEMENTAL": "ELM",
+    "UTILITY": "UTL",
+}
+
+
 def draw_wave_clear(
     surf: pygame.Surface,
     assets: AssetBank,
     wave_num: int,
     next_biome_name: str,
     switching_biome: bool,
-    choices: list[UpgradeSpec],
+    choices: list,
     hover_idx: int,
+    perks=None,
+    banish_mode: bool = False,
 ) -> list[pygame.Rect]:
     veil = pygame.Surface((VIRTUAL_W, VIRTUAL_H), pygame.SRCALPHA)
-    veil.fill((10, 12, 18, 175))
+    veil.fill((10, 12, 18, 182))
     surf.blit(veil, (0, 0))
 
     f_big = assets.get_font(16)
     f_med = assets.get_font(10)
     f_sm = assets.get_font(8)
 
-    _draw_text(surf, f_big, f"WAVE {wave_num:02d} CLEARED!", VIRTUAL_W // 2, 42, COLOR_GOLD, align="center")
+    _draw_text(surf, f_big, f"WAVE {wave_num:02d} CLEARED!", VIRTUAL_W // 2, 32, COLOR_GOLD, align="center")
     sub = f"NEXT SECTOR: {next_biome_name}" if switching_biome else f"PREPARE FOR WAVE {wave_num + 1:02d}"
-    _draw_text(surf, f_sm, sub, VIRTUAL_W // 2, 66, COLOR_CYAN if switching_biome else COLOR_WHITE, align="center")
-    _draw_text(surf, f_sm, "CHOOSE AN UPGRADE  (CLICK OR PRESS 1 / 2 / 3)", VIRTUAL_W // 2, 88, COLOR_GRAY, align="center")
+    _draw_text(surf, f_sm, sub, VIRTUAL_W // 2, 54, COLOR_CYAN if switching_biome else COLOR_WHITE, align="center")
+    if banish_mode:
+        _draw_px_text(surf, "BANISH MODE: PRESS 1 / 2 / 3 TO BANISH (B TO CANCEL)", VIRTUAL_W // 2, 72, COLOR_RED_BRIGHT, align="center")
+    else:
+        _draw_px_text(surf, "PICK PERK: CLICK OR 1 / 2 / 3", VIRTUAL_W // 2, 72, COLOR_GRAY, align="center")
 
     rects: list[pygame.Rect] = []
-    cw, ch = 128, 92
-    gap = 14
+    cw, ch = 136, 112
+    gap = 12
     sx = (VIRTUAL_W - (cw * 3 + gap * 2)) // 2
-    sy = 108
+    sy = 88
 
     for i, upg in enumerate(choices):
         rect = pygame.Rect(sx + i * (cw + gap), sy, cw, ch)
         rects.append(rect)
         hovered = i == hover_idx
-        pygame.draw.rect(surf, (32, 38, 52) if hovered else (20, 24, 34), rect)
-        pygame.draw.rect(surf, upg.color if hovered else HUD_BORDER, rect, 2)
-        pygame.draw.rect(surf, upg.color, (rect.x + 2, rect.y + 2, rect.w - 4, 6))
-        _draw_text(surf, f_med, f"[{i + 1}]", rect.centerx, rect.y + 16, upg.color, align="center")
-        _draw_text(surf, f_med, upg.title, rect.centerx, rect.y + 38, COLOR_WHITE, align="center")
-        _draw_text(surf, f_sm, upg.subtitle, rect.centerx, rect.y + 58, COLOR_GRAY, align="center")
+        rarity = getattr(upg, "rarity", "COMMON")
+        rar_col = _RARITY_COLORS.get(rarity, upg.color)
+        border_col = COLOR_RED_BRIGHT if banish_mode else (rar_col if hovered else (rar_col[0] // 2 + 40, rar_col[1] // 2 + 40, rar_col[2] // 2 + 40))
 
+        # Subtle outer rarity glow on hover or rare+
+        if hovered or rarity in ("RARE", "EPIC", "LEGENDARY"):
+            pygame.draw.rect(surf, border_col, rect.inflate(4, 4), 1)
+        pygame.draw.rect(surf, (34, 40, 56) if hovered else (18, 22, 32), rect)
+        pygame.draw.rect(surf, border_col, rect, 2)
+        pygame.draw.rect(surf, rar_col, (rect.x + 2, rect.y + 2, rect.w - 4, 6))
+
+        cat = getattr(upg, "category", "")
+        cat_short = _CATEGORY_TAG.get(cat, "")
+        stack_txt = ""
+        syn_name = None
+        if perks is not None and hasattr(upg, "max_stacks"):
+            cur = perks.stacks.get(upg.id, 0)
+            stack_txt = f"{cur}/{upg.max_stacks}"
+            syn_name = perks.would_unlock_synergy(upg)
+
+        _draw_px_text(surf, f"[{i + 1}] {rarity}", rect.x + 6, rect.y + 13, rar_col, align="left")
+        if cat_short:
+            _draw_px_text(surf, cat_short, rect.right - 6, rect.y + 13, COLOR_GRAY, align="right")
+
+        _draw_text(surf, f_med, upg.title, rect.centerx, rect.y + 34, COLOR_WHITE, align="center")
+        _draw_px_text(surf, upg.subtitle, rect.centerx, rect.y + 56, (212, 218, 228), align="center")
+
+        if stack_txt:
+            _draw_px_text(surf, f"STACK {stack_txt}", rect.centerx, rect.y + 74, COLOR_GRAY, align="center")
+        if syn_name:
+            pygame.draw.rect(surf, (58, 44, 16), (rect.x + 8, rect.y + 88, rect.w - 16, 16))
+            pygame.draw.rect(surf, COLOR_GOLD, (rect.x + 8, rect.y + 88, rect.w - 16, 16), 1)
+            _draw_px_text(surf, f"SYN: {syn_name}", rect.centerx, rect.y + 93, COLOR_GOLD, align="center")
+
+    rerolls = perks.rerolls_left if perks is not None else 0
+    _draw_px_text(
+        surf,
+        f"[R] REROLL ({rerolls})    [B] BANISH {'ON' if banish_mode else 'OFF'}",
+        VIRTUAL_W // 2,
+        214,
+        COLOR_GOLD if rerolls > 0 else COLOR_GRAY,
+        align="center",
+    )
     return rects
 
 

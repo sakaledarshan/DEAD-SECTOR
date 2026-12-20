@@ -23,13 +23,16 @@ from deployables import AutoTurret, DecoyBeacon, ProximityMine, draw_deployables
 from director import AIDirector
 from environment_fx import EnvironmentFX
 from event_bus import (
+    EV_BARREL_EXPLODED,
     EV_BOSS_KILLED,
     EV_ENEMY_KILLED,
+    EV_HIT_LANDED,
     EV_PERK_TAKEN,
     EV_PLAYER_HIT,
     EV_RUN_ENDED,
     EV_WAVE_CLEARED,
     EV_WAVE_STARTED,
+    EV_WEAPON_FIRED,
     EventBus,
 )
 from flow_field import FlowField
@@ -45,7 +48,7 @@ from spawner import WaveSpawner
 
 from assets_gen import AssetBank, build_assets
 from audio_gen import AudioBank
-from biomes import Arena, biome_for_wave, build_arena, build_wave_queue
+from biomes import Arena, ExplosiveBarrel, biome_for_wave, build_arena, build_wave_queue
 from boss_arena import build_boss_arena
 from boss_intro import BOSS_INTRO_SPECS, BossIntroController, get_boss_intro_spec
 from entities import (
@@ -201,6 +204,7 @@ class DeadSectorGame:
         self.turrets: list[AutoTurret] = []
         self.mines: list[ProximityMine] = []
         self.decoys: list[DecoyBeacon] = []
+        self.banish_mode: bool = False
         self.show_debug: bool = False
         self.show_level_debug: bool = False
         self.pressure_points: list[tuple[float, float]] = []
@@ -397,11 +401,13 @@ class DeadSectorGame:
         self.turrets.clear()
         self.mines.clear()
         self.decoys.clear()
+        self.banish_mode = False
         self.player = Player(*self.arena.player_spawn)
         # Apply permanent meta upgrades safely
         self.player.max_hp += min(6, self.save.meta_upgrades.get("max_hp", 0))
         self.player.hp = self.player.max_hp
-        self.player.grenades = min(PLAYER_MAX_GRENADES, self.player.grenades + self.save.meta_upgrades.get("start_grenades", 0))
+        self.player.max_grenades = PLAYER_MAX_GRENADES
+        self.player.grenades = min(self.player.max_grenades, self.player.grenades + self.save.meta_upgrades.get("start_grenades", 0))
         self._load_biome_for_wave(self.wave_num, reset_pos=True)
         self._start_wave(self.wave_num)
         self.state = STATE_PLAYING
@@ -472,39 +478,72 @@ class DeadSectorGame:
         ident = self.director.wave_identity
         tag = f"WAVE {wave_num:02d}!" if ident == "STANDARD" else f"WAVE {wave_num:02d}: {ident}!"
         self.texts.append(FloatingText(self.player.x, self.player.y - 22, tag, COLOR_GOLD, life=1.2))
+        # FUEL RICH (barrel_bonus): spawn extra explosive barrels in clear spots!
+        extra_b = self.perks.mods.barrel_bonus
+        for _ in range(extra_b):
+            for _try in range(12):
+                bx = self.rng.uniform(44.0, WORLD_W - 44.0)
+                by = self.rng.uniform(56.0, WORLD_H - 44.0)
+                if math.hypot(bx - self.player.x, by - self.player.y) > 48.0 and not any(ob.collidepoint(bx, by) for ob in self.arena.obstacles):
+                    self.arena.barrels.append(ExplosiveBarrel(bx, by))
+                    break
 
-    def _apply_upgrade(self, upg: UpgradeSpec | PerkSpec) -> None:
-        self.audio.play("pickup", 0.9)
+    def _player_damage_mult(self) -> float:
+        ov = 2.0 if self.player.overcharge_timer > 0 else 1.0
+        return self.player.damage_mult * self.perks.mods.damage_mult * ov
+
+    def _player_speed_mult(self) -> float:
+        return min(2.2, self.player.speed_mult * self.perks.mods.speed_mult)
+
+    def _player_reload_mult(self) -> float:
+        return min(3.2, self.player.reload_mult * self.perks.mods.reload_mult)
+
+    def _sync_player_from_perks(self, old_hp_bonus: int = 0, old_armor: int = 0) -> None:
+        m = self.perks.mods
+        p = self.player
+        delta_hp = m.max_hp_bonus - old_hp_bonus
+        if delta_hp > 0:
+            p.max_hp = min(20, p.max_hp + delta_hp)
+            p.hp = p.max_hp
+        delta_arm = m.armor - old_armor
+        if delta_arm > 0:
+            p.armor += delta_arm
+        p.max_grenades = PLAYER_MAX_GRENADES + m.max_grenades_bonus
+
+    def _apply_perk_choice(self, upg: UpgradeSpec | PerkSpec) -> None:
+        """Applies a drafted perk (PerkModifiers is the single source of truth) without advancing wave."""
+        old_hp_b = self.perks.mods.max_hp_bonus
+        old_arm = self.perks.mods.armor
         if isinstance(upg, PerkSpec):
             self.perks.apply(upg)
             self.bus.emit(EV_PERK_TAKEN, id=upg.id, category=upg.category)
-            # Sync core player stats seamlessly with perk modifiers
+            self._sync_player_from_perks(old_hp_b, old_arm)
+            if upg.stat_key == "supply":
+                self.player.refill_ammo()
+                self.player.grenades = min(self.player.max_grenades, self.player.grenades + 2)
+            elif upg.stat_key == "max_grenades":
+                self.player.grenades = min(self.player.max_grenades, self.player.grenades + int(upg.stat_val))
+            elif upg.stat_key == "turret_charge" and len(self.turrets) == 0:
+                self._deploy_turret()
+        else:
+            # Fallback UpgradeSpec mapped straight through PerkModifiers
             if upg.id == "hp_up":
-                self.player.max_hp = min(16, self.player.max_hp + 2)
-                self.player.hp = self.player.max_hp
+                self.perks.mods.max_hp_bonus += 2
             elif upg.id == "reload":
-                self.player.reload_mult = min(2.6, self.player.reload_mult + 0.20)
+                self.perks.mods.reload_mult += 0.20
             elif upg.id == "speed":
-                self.player.speed_mult = min(1.85, self.player.speed_mult + 0.15)
+                self.perks.mods.speed_mult += 0.15
             elif upg.id == "damage":
-                self.player.damage_mult += 0.25
+                self.perks.mods.damage_mult += 0.25
             elif upg.id == "supply":
                 self.player.refill_ammo()
-                self.player.grenades = min(PLAYER_MAX_GRENADES, self.player.grenades + 2)
-            elif upg.id == "turret_drop":
-                self.turrets.append(AutoTurret(self.player.x + 18.0, self.player.y))
-        elif upg.id == "hp_up":
-            self.player.max_hp = min(16, self.player.max_hp + 2)
-            self.player.hp = self.player.max_hp
-        elif upg.id == "reload":
-            self.player.reload_mult = min(2.6, self.player.reload_mult + 0.20)
-        elif upg.id == "speed":
-            self.player.speed_mult = min(1.85, self.player.speed_mult + 0.15)
-        elif upg.id == "damage":
-            self.player.damage_mult += 0.25
-        elif upg.id == "supply":
-            self.player.refill_ammo()
-            self.player.grenades = min(PLAYER_MAX_GRENADES, self.player.grenades + 2)
+                self.player.grenades = min(self.player.max_grenades, self.player.grenades + 2)
+            self._sync_player_from_perks(old_hp_b, old_arm)
+
+    def _apply_upgrade(self, upg: UpgradeSpec | PerkSpec) -> None:
+        self.audio.play("pickup", 0.9)
+        self._apply_perk_choice(upg)
+        self.banish_mode = False
 
         next_wave = self.wave_num + 1
         cur_biome = biome_for_wave(self.wave_num, self.start_biome_idx)
@@ -515,6 +554,150 @@ class DeadSectorGame:
         self.state = STATE_PLAYING
         self.wait_mouse_release = True
         pygame.mouse.set_visible(False)
+
+    def _place_mine(self) -> bool:
+        if self.perks.mods.mine_charges <= 0:
+            return False
+        self.perks.mods.mine_charges -= 1
+        self.mines.append(ProximityMine(self.player.x, self.player.y + 4))
+        self.audio.play("reload", 0.72)
+        self.texts.append(FloatingText(self.player.x, self.player.y - 16, "MINE SET!", COLOR_ORANGE, life=0.65))
+        return True
+
+    def _deploy_turret(self) -> bool:
+        if self.perks.mods.turret_charges <= 0:
+            return False
+        self.perks.mods.turret_charges -= 1
+        tx, ty, _ = resolve_circle_world(self.player.x + 18.0, self.player.y, 8.0, self.arena.obstacles)
+        self.turrets.append(AutoTurret(tx, ty))
+        self.audio.play("pickup", 0.80)
+        self.texts.append(FloatingText(tx, ty - 16, "TURRET DEPLOYED!", COLOR_CYAN, life=0.80))
+        return True
+
+    def _try_player_dash(self, mx: float, my: float) -> bool:
+        p = self.player
+        m = self.perks.mods
+        if not p.try_dash(mx, my, cd_mult=m.dash_cd_mult, iframe_bonus=m.dash_iframe):
+            return False
+        self.audio.play("dash", 0.68)
+        self._spawn_dust(p.x, p.y + 4, 8)
+        if m.dash_reload and not p.weapon.is_melee:
+            needed = p.weapon.mag_size - p.mag
+            add = max(1, (needed + 1) // 2) if needed > 0 else 0
+            if add > 0:
+                if p.weapon.infinite_reserve:
+                    p.mag = min(p.weapon.mag_size, p.mag + add)
+                else:
+                    take = min(add, p.reserve)
+                    p.mag += take
+                    p.reserve -= take
+                if p.mag == p.weapon.mag_size:
+                    p.reloading = False
+                self.texts.append(FloatingText(p.x, p.y - 18, "SLIDE RELOAD!", COLOR_CYAN, life=0.60))
+        if m.flame_dash:
+            self.temp_lavas.append(TempLavaPuddle(p.x, p.y + 2, radius=14.0, life=2.6, max_life=2.6))
+        return True
+
+    def _hurt_player(self, amount: int, source_pos: tuple[float, float] | None = None, is_hazard: bool = False) -> bool:
+        """Unified damage path applying armor, iframe_bonus, hazard_resist, thorns & second_wind."""
+        p = self.player
+        m = self.perks.mods
+        if p.iframe_timer > 0 or p.hp <= 0:
+            return False
+        eff_amt = amount
+        if is_hazard and m.hazard_resist > 0.0:
+            if self.rng.random() < m.hazard_resist:
+                self.texts.append(FloatingText(p.x, p.y - 18, "RESIST!", COLOR_GREEN, life=0.50))
+                p.iframe_timer = 0.45 + m.iframe_bonus
+                return False
+            eff_amt = max(1, int(round(amount * (1.0 - m.hazard_resist * 0.5))))
+        if p.armor > 0:
+            p.damage(eff_amt, iframe_bonus=m.iframe_bonus)
+            self.audio.play("armor", 0.78)
+            self.texts.append(FloatingText(p.x, p.y - 18, "ARMOR BLOCK!", COLOR_CYAN, life=0.65))
+            return False
+        took = p.damage(eff_amt, iframe_bonus=m.iframe_bonus)
+        if not took:
+            return False
+        self.bus.emit(EV_PLAYER_HIT, damage=eff_amt)
+        self.pressure_points.append((p.x, p.y))
+        self.chroma_pulse = max(self.chroma_pulse, 0.75)
+        self.camera.add_trauma(0.42)
+        if m.thorns > 0.0:
+            for e in self.enemies:
+                if not e.dead and math.hypot(e.x - p.x, e.y - p.y) <= 56.0:
+                    e.take_damage(m.thorns, 0.0, 0.0)
+                    if e.dead:
+                        self._on_enemy_killed(e)
+        if p.hp <= 0 and m.revives > 0:
+            m.revives -= 1
+            p.hp = max(2, p.max_hp // 2)
+            p.iframe_timer = 2.0
+            self.shockwaves.append(Shockwave(p.x, p.y, 6.0, 110.0, 260.0, 0, COLOR_GOLD))
+            self.audio.play("wave_clear", 0.90)
+            self.texts.append(FloatingText(p.x, p.y - 24, "SECOND WIND!", COLOR_GOLD, life=1.4))
+            for e in self.enemies:
+                if not e.dead and math.hypot(e.x - p.x, e.y - p.y) <= 92.0:
+                    e.take_damage(55.0, 0.0, 0.0)
+                    if e.dead:
+                        self._on_enemy_killed(e)
+        return True
+
+    def _trigger_chain_lightning(self, src_x: float, src_y: float, skip_enemy, base_dmg: float, max_jumps: int = 2) -> None:
+        hit_set = {id(skip_enemy)}
+        cx, cy = src_x, src_y
+        for _ in range(max_jumps):
+            best = None
+            best_d2 = 76.0 * 76.0
+            for o in self.enemies:
+                if o.dead or id(o) in hit_set:
+                    continue
+                d2 = (o.x - cx) ** 2 + (o.y - cy) ** 2
+                if d2 < best_d2:
+                    best_d2 = d2
+                    best = o
+            if best is None:
+                break
+            hit_set.add(id(best))
+            dmg = base_dmg * (2.0 if (self.perks.mods.wet_shock and (best.in_water or best.wet_timer > 0)) else 1.0)
+            best.take_damage(dmg, 0.0, 0.0)
+            best.shock_timer = max(best.shock_timer, 0.45)
+            self.particles.append(Particle((cx + best.x) * 0.5, (cy + best.y) * 0.5 - 4, 0, -10, COLOR_CYAN, 3, 0.14, 0.14))
+            cx, cy = best.x, best.y
+            if best.dead:
+                self._on_enemy_killed(best)
+
+    def _apply_hit_perks(self, e: Enemy, base_dmg: float, is_melee: bool = False) -> tuple[float, bool]:
+        """Applies crit, boss_mult, exec_mult, melee_mult, shatter_mult & elemental procs."""
+        m = self.perks.mods
+        dmg = base_dmg
+        if is_melee:
+            dmg *= m.melee_mult
+        if e.spec.boss:
+            dmg *= m.boss_mult
+        if m.exec_mult > 0.0 and e.max_hp > 0 and (e.hp / e.max_hp) <= 0.35:
+            dmg *= (1.0 + m.exec_mult)
+        if m.shatter_mult > 0.0 and e.freeze_timer > 0.0:
+            dmg *= (1.0 + m.shatter_mult)
+        is_crit = self.rng.random() < m.crit_chance
+        if is_crit:
+            dmg *= m.crit_mult
+        # Elemental procs
+        if m.burn_chance > 0.0 and self.rng.random() < m.burn_chance:
+            e.burn_timer = max(e.burn_timer, 3.0)
+        if m.freeze_chance > 0.0 and self.rng.random() < m.freeze_chance:
+            e.freeze_timer = max(e.freeze_timer, 2.4)
+        if m.poison_chance > 0.0 and self.rng.random() < m.poison_chance:
+            e.poison_timer = max(e.poison_timer, 3.5)
+        shock_proc = m.shock_chance > 0.0 and self.rng.random() < m.shock_chance
+        if shock_proc or (is_crit and m.crit_chain):
+            e.shock_timer = max(e.shock_timer, 0.55)
+            if m.wet_shock and (e.in_water or e.wet_timer > 0):
+                dmg *= 2.0
+            self._trigger_chain_lightning(e.x, e.y, e, base_dmg * 0.45, max_jumps=2 if is_crit and m.crit_chain else 1)
+        elif m.wet_shock and (e.in_water or e.wet_timer > 0) and e.shock_timer > 0:
+            dmg *= 2.0
+        return dmg, is_crit
 
     # ------------------------------------------------------------------
     # Combat actions
@@ -554,12 +737,13 @@ class DeadSectorGame:
             return
 
         p.mag -= 1
-        p.fire_cd = 1.0 / w.fire_rate
+        p.fire_cd = 1.0 / max(0.25, w.fire_rate * self.perks.mods.fire_rate_mult)
         p.recoil = 1.0
         p.muzzle_flash = 0.075
         self.muzzle_world_light = 0.095
         self.shake = max(self.shake, w.shake)
         self.audio.play(w.id, 0.82 if w.id != "shotgun" else 0.92)
+        self.bus.emit(EV_WEAPON_FIRED, weapon=w.id, count=1)
 
         # Compute gun muzzle world position & directional camera recoil!
         cos_a = math.cos(p.aim_angle)
@@ -571,7 +755,9 @@ class DeadSectorGame:
         my = (p.y - 3) + sin_a * w.muzzle_len
         p.muzzle_pos = (mx, my)
 
-        dmg_each = w.damage * p.damage_multiplier()
+        dmg_each = w.damage * self._player_damage_mult()
+        kb_each = w.knockback * self.perks.mods.knockback_mult
+        pierce_n = self.perks.mods.pierce
         half_spread = math.radians(w.spread_deg) * 0.5
 
         for _ in range(w.pellets):
@@ -581,9 +767,9 @@ class DeadSectorGame:
             self.bullets.append(
                 Bullet(
                     x=mx, y=my, vx=vx, vy=vy,
-                    damage=dmg_each, knockback=w.knockback,
+                    damage=dmg_each, knockback=kb_each,
                     color=w.tracer_color, tracer_len=w.tracer_len,
-                    prev_x=mx, prev_y=my,
+                    prev_x=mx, prev_y=my, pierce=pierce_n,
                 )
             )
 
@@ -622,15 +808,16 @@ class DeadSectorGame:
         """Executes a wide sweeping spiked-bat melee arc hitting multiple creatures & barrels."""
         p = self.player
         w = p.weapon
-        p.fire_cd = 1.0 / w.fire_rate
+        p.fire_cd = 1.0 / max(0.25, w.fire_rate * self.perks.mods.fire_rate_mult)
         p.swing_dur = 0.19
         p.swing_timer = p.swing_dur
         p.swing_dir *= -1
         p.swing_angle = p.aim_angle
         self.audio.play("bat_swing", 0.78)
+        self.bus.emit(EV_WEAPON_FIRED, weapon=w.id, count=1)
 
         half_arc = math.radians(w.melee_arc_deg) * 0.5
-        dmg = w.damage * p.damage_multiplier()
+        dmg = w.damage * self._player_damage_mult()
         hit_any = False
 
         # Smash explosive barrels / canisters within melee arc
@@ -647,7 +834,7 @@ class DeadSectorGame:
                     hit_any = True
                     if bar.hp <= 0:
                         bar.alive = False
-                        self._explode(bar.x, bar.y, BARREL_EXPLODE_RADIUS, BARREL_EXPLODE_DAMAGE, 230.0)
+                        self._explode(bar.x, bar.y, BARREL_EXPLODE_RADIUS, BARREL_EXPLODE_DAMAGE, 230.0, source="barrel")
 
         # Cleave all enemies inside the sweeping arc
         for e in self.enemies:
@@ -659,9 +846,12 @@ class DeadSectorGame:
                 ang_diff = abs((math.atan2(dy, dx) - p.swing_angle + math.pi) % math.tau - math.pi)
                 if ang_diff <= half_arc or d <= p.radius + e.radius + 4.0:
                     nx, ny = (dx / d, dy / d) if d > 1e-5 else (math.cos(p.swing_angle), math.sin(p.swing_angle))
-                    # Heavy spiked bat crushes armor cleanly (pass hit_from=None so spikes bypass frontal mask penalty or pop it!)
-                    _, armored, mask_broke = e.take_damage(dmg, nx * w.knockback, ny * w.knockback, p.x, p.y)
+                    eff_dmg, is_crit = self._apply_hit_perks(e, dmg, is_melee=True)
+                    _, armored, mask_broke = e.take_damage(eff_dmg, nx * w.knockback * self.perks.mods.knockback_mult, ny * w.knockback * self.perks.mods.knockback_mult, p.x, p.y)
+                    self.bus.emit(EV_HIT_LANDED, damage=eff_dmg, crit=is_crit, weapon=w.id)
                     hit_any = True
+                    if is_crit:
+                        self.texts.append(FloatingText(e.x, e.y - 18, f"CRIT {int(eff_dmg)}!", COLOR_YELLOW, life=0.55))
                     if mask_broke:
                         self.audio.play("armor", 0.9)
                         self.texts.append(FloatingText(e.x, e.y - 16, "MASK OFF!", COLOR_CYAN, life=0.75))
@@ -700,16 +890,21 @@ class DeadSectorGame:
         )
         self.audio.play("dash", 0.55)
 
-    def _explode(self, x: float, y: float, radius: float, damage: float, knockback: float) -> None:
+    def _explode(self, x: float, y: float, radius: float, damage: float, knockback: float, source: str = "explosion") -> None:
+        m = self.perks.mods
+        eff_radius = radius * m.blast_mult
+        eff_damage = damage * m.blast_dmg_mult
         self.audio.play("explosion", 0.95)
+        if source == "barrel":
+            self.bus.emit(EV_BARREL_EXPLODED, x=x, y=y)
         if self.state == STATE_PLAYING:
             self.shake = max(self.shake, 7.8)
             self.hitstop = max(self.hitstop, 0.035)
         self.blast_flashes.append((x, y, 0.22))
 
         # Permanent scorch decal stamped onto floor
-        pygame.draw.circle(self.arena.decals, (24, 22, 22, 165), (int(x), int(y)), int(radius * 0.42))
-        pygame.draw.circle(self.arena.decals, (48, 38, 32, 120), (int(x), int(y)), int(radius * 0.26))
+        pygame.draw.circle(self.arena.decals, (24, 22, 22, 165), (int(x), int(y)), int(eff_radius * 0.42))
+        pygame.draw.circle(self.arena.decals, (48, 38, 32, 120), (int(x), int(y)), int(eff_radius * 0.26))
 
         # Fireball & smoke particles
         for _ in range(34):
@@ -727,30 +922,46 @@ class DeadSectorGame:
             dx = e.x - x
             dy = e.y - y
             d = math.hypot(dx, dy)
-            if d <= radius + e.radius:
-                falloff = max(0.35, 1.0 - d / (radius + e.radius))
+            if d <= eff_radius + e.radius:
+                falloff = max(0.35, 1.0 - d / (eff_radius + e.radius))
                 nx, ny = (dx / d, dy / d) if d > 1e-5 else (1.0, 0.0)
-                e.take_damage(damage * falloff, nx * knockback * falloff, ny * knockback * falloff)
+                e.take_damage(eff_damage * falloff, nx * knockback * falloff, ny * knockback * falloff)
                 if e.dead:
-                    self._on_enemy_killed(e)
+                    self._on_enemy_killed(e, source=source)
 
         # Chain-detonate nearby explosive barrels!
         for b in self.arena.barrels:
-            if b.alive and math.hypot(b.x - x, b.y - y) <= radius + b.radius:
+            if b.alive and math.hypot(b.x - x, b.y - y) <= eff_radius + b.radius:
                 b.alive = False
-                self._explode(b.x, b.y, BARREL_EXPLODE_RADIUS, BARREL_EXPLODE_DAMAGE, 230.0)
+                self._explode(b.x, b.y, BARREL_EXPLODE_RADIUS, BARREL_EXPLODE_DAMAGE, 230.0, source="barrel")
 
         # Mild self-damage if player stands right on top
         if self.state == STATE_PLAYING:
             pd = math.hypot(self.player.x - x, self.player.y - y)
-            if pd < radius * 0.58:
-                if self.player.damage(1):
+            if pd < eff_radius * 0.58:
+                if self._hurt_player(1, (x, y)):
                     self.audio.play("hurt", 0.85)
                     if self.player.hp <= 0:
                         self._trigger_game_over()
 
-    def _on_enemy_killed(self, e: Enemy) -> None:
+    def _on_enemy_killed(self, e: Enemy, source: str = "weapon") -> None:
         self.kills += 1
+        m = self.perks.mods
+        if m.leech_kills > 0:
+            self.player.kills_since_leech += 1
+            thresh = max(5, 25 // m.leech_kills)
+            if self.player.kills_since_leech >= thresh:
+                self.player.kills_since_leech = 0
+                if self.player.hp < self.player.max_hp:
+                    self.player.hp += 1
+                    self.texts.append(FloatingText(self.player.x, self.player.y - 22, "+1 LEECH HP", COLOR_RED_BRIGHT, life=0.75))
+        if m.pyro_boom and e.burn_timer > 0 and not e.rolled_explode:
+            e.rolled_explode = True
+            self._explode(e.x, e.y, 40.0, 72.0, 140.0, source="explosion")
+        if m.plague_spread and e.poison_timer > 0:
+            for o in self.enemies:
+                if (not o.dead) and o is not e and math.hypot(o.x - e.x, o.y - e.y) <= 52.0:
+                    o.poison_timer = max(o.poison_timer, 3.5)
         self.combo = min(8, self.combo + 1)
         self.combo_timer = 2.6
         mult = max(1, min(8, self.combo))
@@ -791,7 +1002,7 @@ class DeadSectorGame:
             self._explode(e.x, e.y, 44.0, 95.0, 165.0)
 
         # EventBus kill notification + XP/Cash progression
-        self.bus.emit(EV_ENEMY_KILLED, kind=e.kind, combo=self.combo, heavy=e.spec.heavy)
+        self.bus.emit(EV_ENEMY_KILLED, kind=e.kind, combo=self.combo, heavy=e.spec.heavy, source=source)
         self.director.on_enemy_killed(heavy=e.spec.heavy)
         self.perks.cash += int((10 if e.spec.heavy else 4) * self.perks.mods.cash_mult)
         if self.perks.add_xp(18.0 if e.spec.heavy else 8.0):
@@ -840,7 +1051,7 @@ class DeadSectorGame:
                 self.pickups.append(Pickup(e.x - 14, e.y, "medkit"))
                 self.pickups.append(Pickup(e.x, e.y + 8, "ammo"))
                 self.pickups.append(Pickup(e.x + 14, e.y, "overcharge"))
-        elif drop_roll < 0.16:
+        elif drop_roll < 0.16 * self.perks.mods.luck_mult:
             kind = self.rng.choices(
                 ["ammo", "medkit", "grenade", "overcharge"],
                 weights=[0.46, 0.26, 0.16, 0.12],
@@ -931,6 +1142,10 @@ class DeadSectorGame:
                             self.audio.play("reload", 0.7)
                     elif ev.key == pygame.K_g:
                         self._throw_grenade()
+                    elif ev.key == pygame.K_e:
+                        self._place_mine()
+                    elif ev.key == pygame.K_t:
+                        self._deploy_turret()
                     elif ev.key in (pygame.K_SPACE, pygame.K_f, pygame.K_j):
                         self.shoot_buffer = 0.14
                     elif ev.key == pygame.K_TAB:
@@ -956,14 +1171,30 @@ class DeadSectorGame:
                         keys = pygame.key.get_pressed()
                         mx = (keys[pygame.K_d] or keys[pygame.K_RIGHT]) - (keys[pygame.K_a] or keys[pygame.K_LEFT])
                         my = (keys[pygame.K_s] or keys[pygame.K_DOWN]) - (keys[pygame.K_w] or keys[pygame.K_UP])
-                        if self.player.try_dash(mx, my):
-                            self.audio.play("dash", 0.68)
-                            self._spawn_dust(self.player.x, self.player.y + 4, 8)
+                        self._try_player_dash(mx, my)
                 elif self.state == STATE_WAVE_CLEAR:
-                    if ev.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+                    if ev.key == pygame.K_r:
+                        rerolled = self.perks.reroll(3)
+                        if rerolled:
+                            self.wave_clear_choices = rerolled
+                            self.banish_mode = False
+                            self.audio.play("ui", 0.65)
+                    elif ev.key == pygame.K_b:
+                        self.banish_mode = not self.banish_mode
+                        self.audio.play("ui", 0.55)
+                    elif ev.key in (pygame.K_1, pygame.K_2, pygame.K_3):
                         idx = ev.key - pygame.K_1
                         if idx < len(self.wave_clear_choices):
-                            self._apply_upgrade(self.wave_clear_choices[idx])
+                            chosen = self.wave_clear_choices[idx]
+                            if self.banish_mode and isinstance(chosen, PerkSpec):
+                                self.perks.banish(chosen.id)
+                                self.banish_mode = False
+                                fresh = self.perks.draft(1)
+                                if fresh:
+                                    self.wave_clear_choices[idx] = fresh[0]
+                                self.audio.play("ui", 0.72)
+                            else:
+                                self._apply_upgrade(chosen)
                 elif self.state == STATE_PAUSED:
                     if ev.key in (pygame.K_p, pygame.K_ESCAPE):
                         self.state = STATE_PLAYING
@@ -1012,7 +1243,16 @@ class DeadSectorGame:
                 elif self.state == STATE_WAVE_CLEAR and ev.button == 1:
                     for i, rect in enumerate(self.perk_rects):
                         if rect.collidepoint(vx, vy) and i < len(self.wave_clear_choices):
-                            self._apply_upgrade(self.wave_clear_choices[i])
+                            chosen = self.wave_clear_choices[i]
+                            if self.banish_mode and isinstance(chosen, PerkSpec):
+                                self.perks.banish(chosen.id)
+                                self.banish_mode = False
+                                fresh = self.perks.draft(1)
+                                if fresh:
+                                    self.wave_clear_choices[i] = fresh[0]
+                                self.audio.play("ui", 0.72)
+                            else:
+                                self._apply_upgrade(chosen)
                             break
                 elif self.state == STATE_GAME_OVER and ev.button == 1:
                     if self.over_retry_rect.collidepoint(vx, vy):
@@ -1079,7 +1319,7 @@ class DeadSectorGame:
         p.recoil = max(0.0, p.recoil - dt * 8.0)
 
         if p.reloading and not p.in_water:
-            p.reload_timer -= dt
+            p.reload_timer -= dt * (self._player_reload_mult() / max(0.01, p.reload_mult))
             if p.reload_timer <= 0:
                 p.finish_reload()
                 self.audio.play("reload", 0.55)
@@ -1092,7 +1332,7 @@ class DeadSectorGame:
                 p.hazard_tick += dt
                 if p.hazard_tick >= 0.72 and p.dash_timer <= 0:
                     p.hazard_tick = 0.0
-                    if p.damage(1):
+                    if self._hurt_player(1, is_hazard=True):
                         self.audio.play("zap" if hz.kind == "shock" else "hurt", 0.75)
                         label = "SHOCK!" if hz.kind == "shock" else hz.kind.upper() + "!"
                         self.texts.append(FloatingText(p.x, p.y - 16, label, COLOR_CYAN if hz.kind == "shock" else COLOR_ORANGE))
@@ -1105,7 +1345,7 @@ class DeadSectorGame:
                 p.hazard_tick += dt
                 if p.hazard_tick >= 0.85 and p.dash_timer <= 0:
                     p.hazard_tick = 0.0
-                    if p.damage(1):
+                    if self._hurt_player(1, is_hazard=True):
                         self.audio.play("hurt", 0.65)
                         if p.hp <= 0:
                             self._trigger_game_over()
@@ -1123,7 +1363,7 @@ class DeadSectorGame:
                 p.hazard_tick += dt
                 if p.hazard_tick >= 0.72 and p.dash_timer <= 0:
                     p.hazard_tick = 0.0
-                    if p.damage(1):
+                    if self._hurt_player(1, is_hazard=True):
                         self.audio.play("hurt", 0.65)
                         self.texts.append(FloatingText(p.x, p.y - 16, "BURN!", COLOR_ORANGE))
                         if p.hp <= 0:
@@ -1176,7 +1416,7 @@ class DeadSectorGame:
         else:
             ml = math.hypot(move_x, move_y)
             if ml > 1e-5:
-                spd = PLAYER_BASE_SPEED * p.speed_mult * p_slow
+                spd = PLAYER_BASE_SPEED * self._player_speed_mult() * p_slow
                 tvx, tvy = (move_x / ml) * spd + wind_push, (move_y / ml) * spd
                 p.anim_time += dt * (6.2 if p.in_water else 8.5)
             else:
@@ -1387,24 +1627,30 @@ class DeadSectorGame:
                     hit_barrel = True
                     if bar.hp <= 0:
                         bar.alive = False
-                        self._explode(bar.x, bar.y, BARREL_EXPLODE_RADIUS, BARREL_EXPLODE_DAMAGE, 230.0)
+                        self._explode(bar.x, bar.y, BARREL_EXPLODE_RADIUS, BARREL_EXPLODE_DAMAGE, 230.0, source="barrel")
                     else:
                         self.particles.append(Particle(b.x, b.y, self.rng.uniform(-40, 40), self.rng.uniform(-40, 40), COLOR_YELLOW, 2, 0.12, 0.12))
                     break
             if hit_barrel:
                 continue
 
-            # Hit enemies
-            hit_enemy = False
+            # Hit enemies (supports pierce + crit + elemental procs + EV_HIT_LANDED!)
+            keep_bullet = True
             bl = math.hypot(b.vx, b.vy)
             kx = (b.vx / bl) * b.knockback if bl > 1e-5 else 0.0
             ky = (b.vy / bl) * b.knockback if bl > 1e-5 else 0.0
             for e in self.enemies:
                 if e.dead or e.boss_submerged or e.boss_airborne or (e.emerge_timer > e.emerge_dur * 0.72):
                     continue
+                if id(e) in b.hit_ids:
+                    continue
                 if math.hypot(b.x - e.x, b.y - e.y) <= e.radius + 3.0:
-                    _, armored, mask_broke = e.take_damage(b.damage, kx, ky, b.prev_x, b.prev_y)
-                    hit_enemy = True
+                    b.hit_ids.add(id(e))
+                    eff_dmg, is_crit = self._apply_hit_perks(e, b.damage, is_melee=False)
+                    _, armored, mask_broke = e.take_damage(eff_dmg, kx, ky, b.prev_x, b.prev_y)
+                    self.bus.emit(EV_HIT_LANDED, damage=eff_dmg, crit=is_crit, weapon=self.player.weapon.id)
+                    if is_crit:
+                        self.texts.append(FloatingText(e.x, e.y - 18, f"CRIT {int(eff_dmg)}!", COLOR_YELLOW, life=0.55))
                     if mask_broke:
                         self.audio.play("armor", 0.9)
                         self.texts.append(FloatingText(e.x, e.y - 16, "MASK OFF!", COLOR_CYAN, life=0.75))
@@ -1416,12 +1662,16 @@ class DeadSectorGame:
                     for _ in range(4):
                         pa = math.atan2(b.vy, b.vx) + self.rng.uniform(-0.7, 0.7)
                         ps = self.rng.uniform(35, 110)
-                        col = COLOR_YELLOW if armored else (COLOR_ACID if e.kind == "bloated" else COLOR_BLOOD_BRIGHT)
+                        col = COLOR_YELLOW if (armored or is_crit) else (COLOR_ACID if e.kind == "bloated" else COLOR_BLOOD_BRIGHT)
                         self.particles.append(Particle(b.x, b.y, math.cos(pa) * ps, math.sin(pa) * ps, col, 2, 0.22, 0.22))
                     if e.dead:
                         self._on_enemy_killed(e)
-                    break
-            if not hit_enemy:
+                    if b.pierce > 0:
+                        b.pierce -= 1
+                    else:
+                        keep_bullet = False
+                        break
+            if keep_bullet:
                 alive_bullets.append(b)
         self.bullets = alive_bullets
 
@@ -1450,7 +1700,12 @@ class DeadSectorGame:
                     gr.vx *= 0.85
                     gr.vy *= 0.85
             if gr.fuse <= 0:
-                self._explode(gr.x, gr.y, GRENADE_RADIUS, GRENADE_DAMAGE, GRENADE_KNOCKBACK)
+                if (not gr.is_cluster) and self.perks.mods.cluster_nade > 0:
+                    n_sub = 2 + self.perks.mods.cluster_nade
+                    for ci in range(n_sub):
+                        ca = ci * (math.tau / n_sub) + self.rng.uniform(-0.2, 0.2)
+                        alive_grenades.append(Grenade(gr.x, gr.y, math.cos(ca) * 90.0, math.sin(ca) * 90.0, z=6.0, vz=85.0, fuse=0.48, is_cluster=True))
+                self._explode(gr.x, gr.y, GRENADE_RADIUS * (0.72 if gr.is_cluster else 1.0), GRENADE_DAMAGE * (0.65 if gr.is_cluster else 1.0), GRENADE_KNOCKBACK)
             else:
                 alive_grenades.append(gr)
         self.grenades = alive_grenades
@@ -1469,20 +1724,54 @@ class DeadSectorGame:
                 if other is not w and other.kind in ("drowned", "bog") and math.hypot(other.x - w.x, other.y - w.y) <= 88.0:
                     other.witch_boost = 1.35
 
-        # City Car Alarms lure nearby zombies within 150px!
+        # City Car Alarms & Decoy Beacons lure nearby zombies!
         active_alarms = [ac for ac in self.arena.alarm_cars if ac.alarm_active and not ac.exploded]
         for e in self.enemies:
             e.lure_target = None
-            for ac in active_alarms:
-                if math.hypot(e.x - ac.x, e.y - ac.y) <= 150.0:
-                    e.lure_target = (ac.x, ac.y)
+            for dc in self.decoys:
+                if math.hypot(e.x - dc.x, e.y - dc.y) <= dc.lure_radius:
+                    e.lure_target = (dc.x, dc.y)
                     break
+            if e.lure_target is None:
+                for ac in active_alarms:
+                    if math.hypot(e.x - ac.x, e.y - ac.y) <= 150.0:
+                        e.lure_target = (ac.x, ac.y)
+                        break
 
         # Enemies
         for e in self.enemies:
             if e.dead:
                 continue
             slow = 1.0
+            # Elemental status ticking (burn / freeze / poison / shock) + wet tracking
+            if e.in_water:
+                e.wet_timer = 2.5
+            elif e.wet_timer > 0:
+                e.wet_timer = max(0.0, e.wet_timer - dt)
+            if e.burn_timer > 0:
+                e.burn_timer = max(0.0, e.burn_timer - dt)
+                if self.rng.random() < 0.35:
+                    self.particles.append(Particle(e.x + self.rng.uniform(-4, 4), e.y - 6, self.rng.uniform(-8, 8), -26.0, COLOR_ORANGE, 2, 0.25, 0.25))
+            if e.freeze_timer > 0:
+                e.freeze_timer = max(0.0, e.freeze_timer - dt)
+                slow = min(slow, 0.55)
+                if self.rng.random() < 0.18:
+                    self.particles.append(Particle(e.x + self.rng.uniform(-5, 5), e.y - 4, 0, -10.0, COLOR_CYAN, 2, 0.22, 0.22))
+            if e.poison_timer > 0:
+                e.poison_timer = max(0.0, e.poison_timer - dt)
+                if self.rng.random() < 0.22:
+                    self.particles.append(Particle(e.x + self.rng.uniform(-4, 4), e.y - 4, 0, -18.0, COLOR_ACID, 2, 0.28, 0.28))
+            if e.shock_timer > 0:
+                e.shock_timer = max(0.0, e.shock_timer - dt)
+            if e.burn_timer > 0 or e.poison_timer > 0:
+                e.elem_tick += dt
+                if e.elem_tick >= 0.45:
+                    e.elem_tick = 0.0
+                    dot = (4.5 if e.burn_timer > 0 else 0.0) + (3.6 if e.poison_timer > 0 else 0.0)
+                    e.take_damage(dot, 0.0, 0.0)
+                    if e.dead:
+                        self._on_enemy_killed(e)
+                        continue
             for hz in self.arena.hazards:
                 if hz.rect.collidepoint(e.x, e.y):
                     if hz.kind == "acid" and e.spec.acid_immune:
@@ -1660,11 +1949,7 @@ class DeadSectorGame:
                     self._explode(e.x, e.y, 34.0, 58.0, 115.0)
                     self._on_enemy_killed(e)
                     continue
-                if p.damage(e.spec.damage):
-                    self.pressure_points.append((p.x, p.y))
-                    self.chroma_pulse = max(self.chroma_pulse, 0.85)
-                    self.camera.add_trauma(0.45)
-                    self.bus.emit(EV_PLAYER_HIT, damage=e.spec.damage)
+                if self._hurt_player(e.spec.damage, (e.x, e.y)):
                     self.audio.play("hurt", 0.88)
                     self.shake = max(self.shake, 4.2)
                     self.texts.append(FloatingText(p.x, p.y - 16, f"-{e.spec.damage} HP", COLOR_RED_BRIGHT, life=0.65))
@@ -1688,7 +1973,7 @@ class DeadSectorGame:
                 pd = math.hypot(p.x - sw.x, p.y - sw.y)
                 if abs(pd - sw.radius) <= 6.5 and p.dash_timer <= 0:
                     sw.hit_player = True
-                    if p.damage(sw.damage):
+                    if self._hurt_player(sw.damage, (sw.x, sw.y)):
                         self.audio.play("hurt", 0.82)
                         self.shake = max(self.shake, 4.0)
                         if p.hp <= 0:
@@ -1698,12 +1983,18 @@ class DeadSectorGame:
                 alive_sw.append(sw)
         self.shockwaves = alive_sw
 
-        # Pickups
+        # Pickups (with magnet_mult attraction!)
         alive_pu: list[Pickup] = []
+        mag_rad = 28.0 * self.perks.mods.magnet_mult
         for pu in self.pickups:
             pu.bob += dt * 4.5
             pu.life -= dt
-            if math.hypot(p.x - pu.x, p.y - pu.y) <= p.radius + 9.0:
+            pd = math.hypot(p.x - pu.x, p.y - pu.y)
+            if pd < mag_rad and pd > 1e-4:
+                pull = 115.0 * self.perks.mods.magnet_mult * dt
+                pu.x += ((p.x - pu.x) / pd) * min(pd, pull)
+                pu.y += ((p.y - pu.y) / pd) * min(pd, pull)
+            if pd <= p.radius + 9.0:
                 self.audio.play("pickup", 0.82)
                 if pu.kind == "ammo":
                     p.refill_ammo()
@@ -1712,7 +2003,7 @@ class DeadSectorGame:
                     p.hp = min(p.max_hp, p.hp + 2)
                     self.texts.append(FloatingText(pu.x, pu.y - 10, "+2 HP", COLOR_RED_BRIGHT))
                 elif pu.kind == "grenade":
-                    p.grenades = min(PLAYER_MAX_GRENADES, p.grenades + 1)
+                    p.grenades = min(p.max_grenades, p.grenades + 1)
                     self.texts.append(FloatingText(pu.x, pu.y - 10, "+1 GRENADE", (142, 232, 128)))
                 elif pu.kind == "overcharge":
                     p.overcharge_timer = OVERCHARGE_DURATION
@@ -1743,7 +2034,7 @@ class DeadSectorGame:
                     self.temp_acids.append(TempAcidPuddle(ep.x, ep.y, radius=16.0, life=4.2, max_life=4.2))
                 continue
             if math.hypot(ep.x - p.x, ep.y - p.y) <= ep.radius + p.radius and p.dash_timer <= 0:
-                if p.damage(ep.damage):
+                if self._hurt_player(ep.damage, (ep.x, ep.y)):
                     self.audio.play("zap" if ep.kind == "plasma" else "hurt", 0.82)
                     self.shake = max(self.shake, 3.6)
                     if ep.kind == "acid":
@@ -1820,11 +2111,24 @@ class DeadSectorGame:
         self.director.update(dt, p.hp / max(1, p.max_hp), len(self.enemies), self.wave_num, self.difficulty)
         self.flow.update(dt, p.x, p.y)
 
-        # Deployable turrets firing
+        # Deployable turrets, proximity mines & decoys
         for tx, ty, ex, ey in update_turrets(self.turrets, self.enemies, dt):
             ang = math.atan2(ey - ty, ex - tx)
             self.bullets.append(Bullet(tx, ty, math.cos(ang) * 340.0, math.sin(ang) * 340.0, 14.0, 35.0, (124, 244, 255), 8.0))
             self.audio.play("pistol", 0.25)
+        for m_obj in self.mines:
+            if not m_obj.alive:
+                continue
+            if m_obj.arm_timer > 0:
+                m_obj.arm_timer = max(0.0, m_obj.arm_timer - dt)
+                continue
+            if any((not e.dead) and math.hypot(e.x - m_obj.x, e.y - m_obj.y) <= m_obj.trigger_radius + e.radius for e in self.enemies):
+                m_obj.alive = False
+                self._explode(m_obj.x, m_obj.y, m_obj.blast_radius, m_obj.damage, 210.0)
+        self.mines = [m_obj for m_obj in self.mines if m_obj.alive]
+        for dc in self.decoys:
+            dc.life -= dt
+        self.decoys = [dc for dc in self.decoys if dc.life > 0]
 
         # Camera follows player smoothly with subtle aim lead (managed by Camera module)
         self.camera.x = self.cam_x
@@ -2088,7 +2392,7 @@ class DeadSectorGame:
                         if e.dead:
                             self._on_enemy_killed(e)
                 if math.hypot(p.x - sw.x, p.y - sw.y) <= sw.radius and p.dash_timer <= 0:
-                    p.damage(1)
+                    self._hurt_player(1, (sw.x, sw.y), is_hazard=True)
             else:
                 alive_sw.append(sw)
         self.slag_warnings = alive_sw
@@ -2218,7 +2522,7 @@ class DeadSectorGame:
             if am.timer <= 0:
                 self.temp_acids.append(TempAcidPuddle(am.x, am.y, radius=am.radius, life=5.2, max_life=5.2))
                 if math.hypot(p.x - am.x, p.y - am.y) <= am.radius and p.dash_timer <= 0:
-                    p.damage(1)
+                    self._hurt_player(1, (am.x, am.y), is_hazard=True)
             else:
                 alive_m.append(am)
         self.acid_mortars = alive_m
@@ -2239,7 +2543,7 @@ class DeadSectorGame:
             bm.x += bm.vx * dt
             bm.y += bm.vy * dt
             if math.hypot(p.x - bm.x, p.y - bm.y) <= p.radius + 7.0 and p.dash_timer <= 0:
-                p.damage(1)
+                self._hurt_player(1, (bm.x, bm.y))
                 self.audio.play("hurt", 0.72)
             elif bm.life > 0:
                 alive_bm.append(bm)
@@ -2260,7 +2564,7 @@ class DeadSectorGame:
                     perp = abs(-rx * dy + ry * dx)
                     if 0 <= along <= bm.length and perp <= p.radius + 6.0:
                         bm.hit_player = True
-                        p.damage(1)
+                        self._hurt_player(1, (bm.x0, bm.y0))
                         p.chill_timer = 1.8
                         self.texts.append(FloatingText(p.x, p.y - 24, "FROZEN!", COLOR_CYAN, life=0.8))
                 alive_cbm.append(bm)
@@ -3161,6 +3465,8 @@ class DeadSectorGame:
                 self.canvas, self.assets, self.player,
                 self.score, self.wave_num, self.arena.biome.name,
                 remaining, self.audio.muted, self.auto_fire, self.combo,
+                mine_charges=self.perks.mods.mine_charges,
+                turret_charges=self.perks.mods.turret_charges,
             )
             if self.state == STATE_BOSS_INTRO and self.boss_intro.active:
                 active_bosses = [e for e in self.enemies if not e.dead and e.spec.boss]
@@ -3232,6 +3538,7 @@ class DeadSectorGame:
                 self.perk_rects = draw_wave_clear(
                     self.canvas, self.assets, self.wave_num, nxt.name, switching,
                     self.wave_clear_choices, hover,
+                    perks=self.perks, banish_mode=self.banish_mode,
                 )
             elif self.state == STATE_PAUSED:
                 draw_pause_overlay(self.canvas, self.assets)

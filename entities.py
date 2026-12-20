@@ -19,6 +19,7 @@ from settings import (
     PLAYER_DASH_COOLDOWN,
     PLAYER_DASH_DURATION,
     PLAYER_DASH_SPEED,
+    PLAYER_MAX_GRENADES,
     PLAYER_RADIUS,
     PLAYER_START_GRENADES,
     WEAPONS,
@@ -105,6 +106,9 @@ class Player:
         self.mags: list[int] = [w.mag_size for w in WEAPONS]
         self.reserves: list[int] = [w.start_reserve for w in WEAPONS]
         self.grenades = PLAYER_START_GRENADES
+        self.max_grenades = PLAYER_MAX_GRENADES
+        self.armor = 0
+        self.kills_since_leech = 0
 
         self.fire_cd = 0.0
         self.reloading = False
@@ -194,7 +198,7 @@ class Player:
         self.reloading = False
         self.reload_timer = 0.0
 
-    def try_dash(self, move_dx: float, move_dy: float) -> bool:
+    def try_dash(self, move_dx: float, move_dy: float, cd_mult: float = 1.0, iframe_bonus: float = 0.0) -> bool:
         if self.dash_timer > 0 or self.dash_cd > 0:
             return False
         dist = math.hypot(move_dx, move_dy)
@@ -203,15 +207,20 @@ class Player:
         else:
             self.dash_dir = (math.cos(self.aim_angle), math.sin(self.aim_angle))
         self.dash_timer = PLAYER_DASH_DURATION
-        self.dash_cd = PLAYER_DASH_COOLDOWN
-        self.iframe_timer = max(self.iframe_timer, PLAYER_DASH_DURATION + 0.06)
+        self.dash_cd = max(0.25, PLAYER_DASH_COOLDOWN * cd_mult)
+        self.iframe_timer = max(self.iframe_timer, PLAYER_DASH_DURATION + 0.06 + iframe_bonus)
         return True
 
-    def damage(self, amount: int) -> bool:
+    def damage(self, amount: int, iframe_bonus: float = 0.0) -> bool:
         if self.iframe_timer > 0 or self.hp <= 0:
             return False
+        if self.armor > 0:
+            self.armor -= 1
+            self.iframe_timer = 0.45 + iframe_bonus
+            self.hurt_flash = 0.12
+            return False
         self.hp = max(0, self.hp - amount)
-        self.iframe_timer = 0.65
+        self.iframe_timer = 0.65 + iframe_bonus
         self.hurt_flash = 0.18
         return True
 
@@ -247,6 +256,9 @@ class Bullet:
     life: float = 0.95
     prev_x: float = 0.0
     prev_y: float = 0.0
+    pierce: int = 0
+    hit_ids: set[int] = field(default_factory=set)
+    is_crit: bool = False
 
 
 @dataclass
@@ -259,6 +271,7 @@ class Grenade:
     vz: float = 95.0
     fuse: float = GRENADE_FUSE
     bounced: bool = False
+    is_cluster: bool = False
 
 
 @dataclass
@@ -530,6 +543,8 @@ class Enemy:
         self.freeze_timer = 0.0
         self.poison_timer = 0.0
         self.shock_timer = 0.0
+        self.elem_tick = 0.0
+        self.wet_timer = 0.0
         self.status_tick = 0.0
 
     def take_damage(

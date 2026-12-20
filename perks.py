@@ -11,6 +11,10 @@ from data_tables import PERKS, PERK_BY_ID, PerkSpec, RARITY_WEIGHTS
 @dataclass
 class PerkModifiers:
     """Aggregated stat modifiers derived from all perks picked in the current run."""
+    max_hp_bonus: int = 0
+    speed_mult: float = 1.0
+    reload_mult: float = 1.0
+    max_grenades_bonus: int = 0
     damage_mult: float = 1.0
     crit_chance: float = 0.05
     crit_mult: float = 1.85
@@ -138,7 +142,15 @@ class PerkManager:
 
         k, v = perk.stat_key, perk.stat_val
         m = self.mods
-        if k == "damage_mult":
+        if k == "max_hp":
+            m.max_hp_bonus += int(v)
+        elif k == "speed_mult":
+            m.speed_mult += v
+        elif k == "reload_mult":
+            m.reload_mult += v
+        elif k == "max_grenades":
+            m.max_grenades_bonus += int(v)
+        elif k == "damage_mult":
             m.damage_mult += v
         elif k == "crit_chance":
             m.crit_chance = min(0.85, m.crit_chance + v)
@@ -230,3 +242,25 @@ class PerkManager:
         if t.get("SPEED", 0) >= 3:
             syn.append("BLITZ")
         return syn
+
+    def would_unlock_synergy(self, perk: PerkSpec) -> str | None:
+        """Returns the synergy name unlocked if `perk` is picked, else None."""
+        before = set(self.active_synergies())
+        t = dict(self.mods.tags)
+        for tag in perk.tags:
+            t[tag] = t.get(tag, 0) + 1
+        after: list[str] = []
+        if t.get("FIRE", 0) >= 2 and t.get("EXPLOSIVE", 0) >= 1:
+            after.append("INFERNO BLAST")
+        if t.get("CRIT", 0) >= 2 and t.get("SHOCK", 0) >= 1:
+            after.append("ARC CRIT")
+        if t.get("FROST", 0) >= 2:
+            after.append("CRYO SHATTER")
+        if t.get("TOXIC", 0) >= 2:
+            after.append("PLAGUE SPREAD")
+        if t.get("SPEED", 0) >= 3:
+            after.append("BLITZ")
+        for s in after:
+            if s not in before:
+                return s
+        return None
