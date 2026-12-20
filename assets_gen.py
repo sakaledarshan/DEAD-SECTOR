@@ -432,6 +432,85 @@ def _build_hud_weapon_icons() -> dict[str, pygame.Surface]:
         _px(bh, (244, 250, 255), sx + 2, 14)
     icons["bat"] = add_outline(bh)
 
+    # SMG (compact frame + long stick mag)
+    smg = _new_surf(36, 16)
+    _rect(smg, (72, 78, 92), 6, 4, 20, 4)
+    _rect(smg, (164, 174, 190), 7, 4, 18, 1)
+    _rect(smg, (52, 58, 68), 26, 5, 6, 2)
+    _rect(smg, (88, 96, 110), 17, 8, 3, 6)  # stick mag
+    _rect(smg, (62, 66, 76), 10, 8, 3, 5)   # grip
+    icons["smg"] = add_outline(smg)
+
+    # Revolver (long barrel + brass cylinder + curved grip)
+    rev = _new_surf(32, 16)
+    _rect(rev, (112, 118, 132), 11, 3, 18, 3)
+    _rect(rev, (206, 214, 226), 12, 3, 16, 1)
+    _rect(rev, (198, 158, 66), 8, 4, 5, 5)   # brass cylinder
+    _rect(rev, (118, 72, 38), 4, 7, 5, 6)    # wood grip
+    _rect(rev, (158, 102, 56), 5, 8, 2, 4)
+    icons["revolver"] = add_outline(rev)
+
+    # Double-Barrel Shotgun (wide wood stock + twin parallel barrels)
+    db = _new_surf(44, 16)
+    _rect(db, (124, 68, 32), 1, 7, 13, 5)
+    _rect(db, (176, 104, 52), 2, 7, 10, 2)
+    _rect(db, (64, 70, 80), 13, 4, 28, 3)
+    _rect(db, (186, 196, 212), 14, 4, 26, 1)
+    _rect(db, (48, 52, 62), 13, 7, 28, 2)
+    _rect(db, (124, 72, 34), 19, 8, 11, 2)
+    icons["double_barrel"] = add_outline(db)
+
+    # Crossbow (wood stock + wide steel bow limbs + bolt tip)
+    xb = _new_surf(44, 16)
+    _rect(xb, (122, 78, 42), 2, 6, 30, 3)
+    _rect(xb, (168, 114, 62), 3, 6, 26, 1)
+    _line(xb, (148, 164, 182), 28, 2, 34, 7, 2)
+    _line(xb, (148, 164, 182), 28, 13, 34, 8, 2)
+    _rect(xb, (218, 232, 246), 31, 7, 10, 2)  # loaded bolt
+    _px(xb, (244, 250, 255), 41, 7)
+    icons["crossbow"] = add_outline(xb)
+
+    # Flamethrower (orange fuel canister + nozzle + pilot flame)
+    fl = _new_surf(44, 16)
+    _rect(fl, (232, 104, 28), 3, 7, 14, 6)    # orange fuel tank
+    _rect(fl, (255, 168, 62), 5, 8, 10, 2)
+    _rect(fl, (74, 78, 88), 10, 4, 26, 4)
+    _rect(fl, (146, 154, 168), 12, 4, 22, 1)
+    _rect(fl, (255, 138, 36), 36, 4, 5, 4)    # pilot flame
+    _rect(fl, (255, 236, 118), 37, 5, 3, 2)
+    icons["flamethrower"] = add_outline(fl)
+
+    # Minigun (heavy chassis + 3 rotary barrels + ammo drum)
+    mg = _new_surf(44, 16)
+    _rect(mg, (58, 64, 74), 2, 4, 16, 8)
+    _rect(mg, (108, 116, 128), 4, 4, 12, 2)
+    _rect(mg, (162, 132, 54), 8, 10, 8, 5)    # brass ammo drum
+    for by in (4, 7, 10):
+        _rect(mg, (88, 96, 110), 18, by, 24, 2)
+        _rect(mg, (168, 178, 194), 19, by, 20, 1)
+    _rect(mg, (44, 48, 58), 32, 4, 3, 8)
+    icons["minigun"] = add_outline(mg)
+
+    # Railgun (long sleek hull + bright cyan magnetic coils)
+    rg = _new_surf(44, 16)
+    _rect(rg, (52, 62, 76), 2, 4, 20, 7)
+    _rect(rg, (92, 106, 124), 4, 4, 16, 2)
+    _rect(rg, (64, 76, 92), 22, 3, 20, 3)     # upper rail
+    _rect(rg, (64, 76, 92), 22, 9, 20, 3)     # lower rail
+    _rect(rg, (98, 232, 255), 14, 6, 26, 3)   # glowing cyan core
+    _rect(rg, (218, 252, 255), 18, 7, 22, 1)
+    icons["railgun"] = add_outline(rg)
+
+    # Arc Gun (tesla prongs + electric cyan coil rings)
+    ag = _new_surf(44, 16)
+    _rect(ag, (62, 70, 86), 2, 5, 19, 6)
+    _rect(ag, (124, 138, 158), 4, 5, 15, 2)
+    for cx_c in (22, 28, 34):
+        _rect(ag, (82, 212, 248), cx_c, 3, 3, 10)
+        _px(ag, (226, 252, 255), cx_c + 1, 7)
+    _rect(ag, (182, 246, 255), 37, 6, 5, 3)
+    icons["arc_gun"] = add_outline(ag)
+
     return icons
 
 

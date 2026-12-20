@@ -212,8 +212,8 @@ def draw_hud(
     bar_x = 22
     bar_y = 4
     pips = player.max_hp
-    pip_w = max(5, min(7, 64 // max(1, pips)))
-    bar_w = pips * (pip_w + 1) + 3
+    pip_w = max(3, min(7, 68 // max(1, pips) - 1))
+    bar_w = min(76, pips * (pip_w + 1) + 3)
     pygame.draw.rect(surf, OUTLINE, (bar_x - 1, bar_y - 1, bar_w + 2, 10))
     pygame.draw.rect(surf, (44, 48, 58), (bar_x, bar_y, bar_w, 8))
     for i in range(pips):
