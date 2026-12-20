@@ -249,6 +249,7 @@ class DeadSectorGame:
         self.casing_pool: ObjectPool[ShellCasing] = ObjectPool(256)
 
         self.high_score = self.save.high_score
+        self._run_start_best = self.high_score
         self.new_best = False
         self.running = True
         self.time = 0.0
@@ -418,6 +419,7 @@ class DeadSectorGame:
         self.wave_num = 1
         self.score = 0
         self.kills = 0
+        self._run_start_best = max(self.high_score, self.save.high_score)
         self.new_best = False
         self.shake = 0.0
         self.recoil_ox = 0.0
@@ -774,6 +776,7 @@ class DeadSectorGame:
                 break
             hit_set.add(id(best))
             dmg = base_dmg * (2.0 if (self.perks.mods.wet_shock and (best.in_water or best.wet_timer > 0)) else 1.0)
+            self.bus.emit(EV_HIT_LANDED, damage=dmg, crit=False, weapon="shock_chain", count_hit=False)
             best.take_damage(dmg, 0.0, 0.0)
             best.shock_timer = max(best.shock_timer, 0.45)
             self.particles.append(Particle((cx + best.x) * 0.5, (cy + best.y) * 0.5 - 4, 0, -10, COLOR_CYAN, 3, 0.14, 0.14))
@@ -1041,7 +1044,9 @@ class DeadSectorGame:
             if d <= eff_radius + e.radius:
                 falloff = max(0.35, 1.0 - d / (eff_radius + e.radius))
                 nx, ny = (dx / d, dy / d) if d > 1e-5 else (1.0, 0.0)
-                e.take_damage(eff_damage * falloff, nx * knockback * falloff, ny * knockback * falloff)
+                edmg = eff_damage * falloff
+                e.take_damage(edmg, nx * knockback * falloff, ny * knockback * falloff)
+                self.bus.emit(EV_HIT_LANDED, damage=edmg, crit=False, weapon=source, count_hit=False)
                 if e.dead:
                     self._on_enemy_killed(e, source=source)
 
@@ -1185,9 +1190,11 @@ class DeadSectorGame:
             return
         self._run_ended_emitted = True
         self.bus.emit(EV_RUN_ENDED, score=self.score, scrap_mult=self.difficulty.scrap_mult)
-        if self.score > self.high_score:
+        if self.score > self._run_start_best:
             self.high_score = self.score
             self.new_best = True
+        else:
+            self.new_best = False
         self.save.high_score = max(self.save.high_score, self.high_score)
         persist_save_data(self.save)
 
@@ -2033,6 +2040,7 @@ class DeadSectorGame:
                     e.elem_tick = 0.0
                     dot = (4.5 if e.burn_timer > 0 else 0.0) + (3.6 if e.poison_timer > 0 else 0.0)
                     e.take_damage(dot, 0.0, 0.0)
+                    self.bus.emit(EV_HIT_LANDED, damage=dot, crit=False, weapon="dot", count_hit=False)
                     if e.dead:
                         self._on_enemy_killed(e)
                         continue

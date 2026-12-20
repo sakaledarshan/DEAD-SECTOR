@@ -85,7 +85,8 @@ class MetaProgressTracker:
         self.stats.shots_fired += int(payload.get("count", 1))
 
     def _on_hit(self, payload: dict) -> None:
-        self.stats.shots_hit += 1
+        if payload.get("count_hit", True):
+            self.stats.shots_hit += 1
         self.stats.damage_dealt += float(payload.get("damage", 0.0))
 
     def _on_kill(self, payload: dict) -> None:
