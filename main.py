@@ -2461,22 +2461,6 @@ class DeadSectorGame:
                 self.enemy_projectiles.append(
                     EnemyProjectile(e.x, e.y - 3, math.cos(a) * 142.0, math.sin(a) * 142.0, "ice", 3.5, 1, (82, 206, 255), (228, 252, 255), life=1.5)
                 )
-        elif kind == "summon_minion":
-            self.audio.play("groan", 0.65)
-            for ox in (-16.0, 16.0):
-                self.enemies.append(Enemy("shambler", max(16.0, min(WORLD_W - 16.0, e.x + ox)), e.y, self.wave_num))
-            self.texts.append(FloatingText(e.x, e.y - 18, "RISE!", (178, 128, 255), life=0.65))
-        elif kind == "scream_horde":
-            self.audio.play("boss_horn", 0.55)
-            self.spawn_queue.extend(["runner", "runner", "shambler"])
-            self.texts.append(FloatingText(e.x, e.y - 18, "HORDE CALLED!", COLOR_RED_BRIGHT, life=0.85))
-        elif kind == "fire":
-            self.audio.play("stomp", 0.62)
-            for off in (-0.34, 0.0, 0.34):
-                a = base_ang + off
-                self.enemy_projectiles.append(
-                    EnemyProjectile(e.x, e.y - 8, math.cos(a) * 136.0, math.sin(a) * 136.0, "fire", 4.5, 1, (255, 128, 36), (255, 246, 178), life=1.65)
-                )
         elif kind == "plasma":
             self.audio.play("zap", 0.78)
             self.enemy_projectiles.append(
