@@ -1,24 +1,33 @@
 {
   "default": {
     "idle":   { "frames": [0], "fps": 2.0, "loop": true, "events": {} },
-    "walk":   { "frames": [0, 1, 2, 3], "fps": 6.5, "loop": true, "events": { "1": "footstep", "3": "footstep" } },
-    "windup": { "frames": [0, 1], "fps": 6.0, "loop": false, "events": { "0": "telegraph" } },
-    "attack": { "frames": [2, 3], "fps": 10.0, "loop": false, "events": { "0": "strike" } },
-    "hurt":   { "frames": [1], "fps": 12.0, "loop": false, "events": {} },
-    "death":  { "frames": [3], "fps": 8.0, "loop": false, "events": {} },
+    "walk":   { "frames": [0, 1, 2, 3, 2, 1], "fps": 7.0, "loop": true, "events": { "1": "footstep", "4": "footstep" } },
+    "windup": { "frames": [0, 1], "fps": 7.5, "loop": false, "events": { "0": "telegraph" } },
+    "attack": { "frames": [2, 3], "fps": 11.0, "loop": false, "events": { "0": "strike" } },
+    "hurt":   { "frames": [1], "fps": 14.0, "loop": false, "events": {} },
+    "death":  { "frames": [1, 2, 3], "fps": 9.0, "loop": false, "events": {} },
     "spawn":  { "frames": [0, 1, 2], "fps": 8.0, "loop": false, "events": { "0": "spawn_dust" } }
   },
   "player": {
     "idle":   { "frames": [0], "fps": 3.0, "loop": true, "events": {} },
-    "walk":   { "frames": [0, 1, 2, 3], "fps": 8.5, "loop": true, "events": { "1": "footstep", "3": "footstep" } },
+    "walk":   { "frames": [0, 1, 2, 3, 2, 1], "fps": 9.0, "loop": true, "events": { "1": "footstep", "4": "footstep" } },
     "attack": { "frames": [0, 1], "fps": 16.0, "loop": false, "events": { "0": "spawn_bullet" } },
-    "roll":   { "frames": [0], "fps": 10.0, "loop": false, "events": { "0": "play_dash" } }
+    "roll":   { "frames": [0], "fps": 12.0, "loop": false, "events": { "0": "play_dash" } }
   },
   "shambler": {
     "idle":   { "frames": [0, 1], "fps": 2.0, "loop": true, "events": {} },
-    "walk":   { "frames": [0, 1, 2, 3], "fps": 4.2, "loop": true, "events": { "2": "groan" } }
+    "walk":   { "frames": [0, 1, 2, 3, 2, 1], "fps": 4.8, "loop": true, "events": { "2": "groan" } },
+    "windup": { "frames": [0, 1], "fps": 6.5, "loop": false, "events": {} },
+    "death":  { "frames": [1, 2, 3], "fps": 9.0, "loop": false, "events": {} }
   },
   "runner": {
-    "walk":   { "frames": [0, 1, 2, 3], "fps": 9.5, "loop": true, "events": { "1": "footstep", "3": "footstep" } }
+    "walk":   { "frames": [0, 1, 2, 3, 2, 1], "fps": 10.5, "loop": true, "events": { "1": "footstep", "4": "footstep" } },
+    "windup": { "frames": [0, 1], "fps": 9.0, "loop": false, "events": {} },
+    "death":  { "frames": [1, 2, 3], "fps": 10.0, "loop": false, "events": {} }
+  },
+  "street_dog": {
+    "walk":   { "frames": [0, 1, 2, 3, 2, 1], "fps": 12.0, "loop": true, "events": { "1": "footstep", "4": "footstep" } },
+    "windup": { "frames": [0, 1], "fps": 10.0, "loop": false, "events": {} },
+    "death":  { "frames": [1, 2, 3], "fps": 10.0, "loop": false, "events": {} }
   }
 }

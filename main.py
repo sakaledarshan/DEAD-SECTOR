@@ -245,6 +245,7 @@ class DeadSectorGame:
         self._wave_start_time: float = 0.0
         self.wave_clear_bonus_txt: str = ""
         self._heartbeat_cd: float = 0.0
+        self.death_fx: list[list] = []  # lightweight 3-frame collapse [x, y, spr, t, max_t]
         self.show_debug: bool = False
         self.show_level_debug: bool = False
         self.pressure_points: list[tuple[float, float]] = []
@@ -1108,6 +1109,13 @@ class DeadSectorGame:
             self.audio.play("groan", 0.72)
         elif self.rng.random() < 0.25:
             self.audio.play("groan", 0.42)
+
+        # Lightweight 3-frame enemy collapse death animation (capped at 14 active)
+        if len(self.death_fx) < 14 and e.kind in self.assets.enemy_anims:
+            base_spr = self.assets.enemy_anims[e.kind][min(3, len(self.assets.enemy_anims[e.kind]) - 1)]
+            if e.facing_left:
+                base_spr = pygame.transform.flip(base_spr, True, False)
+            self.death_fx.append([e.x, e.y, base_spr, 0.27, 0.27])
 
         # Permanent blood splatter on floor decal surface
         splat_col = (94, 186, 46) if e.kind == "bloated" else COLOR_BLOOD
@@ -2394,6 +2402,10 @@ class DeadSectorGame:
         else:
             self._heartbeat_cd = 0.0
 
+        # Update lightweight 3-frame death collapse sprites
+        if self.death_fx:
+            self.death_fx = [[d[0], d[1], d[2], d[3] - dt, d[4]] for d in self.death_fx if d[3] - dt > 0]
+
         # Wave clear check!
         if not self.spawn_queue and not self.enemies:
             if self.save.settings.get("show_hints", True):
@@ -3188,6 +3200,18 @@ class DeadSectorGame:
                 pv.blit(self.assets.shadows["small"], (sx - 7, sy + 2))
                 pv.blit(spr, (sx - spr.get_width() // 2, sy - spr.get_height() // 2 + by))
 
+        # 3-frame collapsing enemy death silhouettes
+        for dx_e, dy_e, dspr, dt_left, dt_max in self.death_fx:
+            prog = 1.0 - (dt_left / max(0.01, dt_max))
+            stage = 0 if prog < 0.34 else (1 if prog < 0.67 else 2)
+            sy_scale = (0.85, 0.56, 0.30)[stage]
+            sx_scale = (1.06, 1.18, 1.28)[stage]
+            nw = max(4, int(dspr.get_width() * sx_scale))
+            nh = max(3, int(dspr.get_height() * sy_scale))
+            sc = pygame.transform.scale(dspr, (nw, nh))
+            sc.set_alpha(200 - stage * 55)
+            pv.blit(sc, (int(dx_e - cx - nw // 2), int(dy_e - cy + 4 - nh)))
+
         # Depth-sorted draw list (props, explosive barrels, enemies, player!)
         if self.boss_intro.active:
             self.boss_intro.draw_world_underlay(pv, cx, cy)
@@ -3493,6 +3517,9 @@ class DeadSectorGame:
 
         if p.dash_timer > 0 and self.assets.player_roll is not None:
             spr = self.assets.player_roll
+            sw = max(4, int(round(spr.get_width() * 1.22)))
+            sh = max(4, int(round(spr.get_height() * 0.82)))
+            spr = pygame.transform.scale(spr, (sw, sh))
         else:
             frame_idx = int(p.anim_time) % len(self.assets.player_frames)
             spr = self.assets.player_frames[frame_idx]
