@@ -9,7 +9,7 @@ from typing import Any
 
 SAVE_FILE = "save_data.json"
 LEGACY_HIGHSCORE_FILE = "highscore.json"
-SAVE_VERSION = 1
+SAVE_VERSION = 2
 
 
 @dataclass
@@ -20,6 +20,7 @@ class UserSettings:
     screen_shake_pct: float = 1.0
     damage_numbers: bool = True
     colorblind_mode: str = "none"   # none, protanopia, deuteranopia, tritanopia
+    scaling_mode: str = "integer"   # integer (sharp whole-number), fit (fractional fill)
     autofire_mode: str = "toggle"   # toggle, hold
     aim_assist: bool = True
     show_hints: bool = True
@@ -99,6 +100,8 @@ def load_save_data(path: str | Path = SAVE_FILE) -> SaveData:
                 pass
     if isinstance(data.get("settings"), dict):
         save.settings.update(data["settings"])
+    save.settings.setdefault("scaling_mode", "integer")
+    save.version = SAVE_VERSION
 
     # Migrate legacy highscore.json if higher
     legacy = Path(LEGACY_HIGHSCORE_FILE)

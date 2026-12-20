@@ -22,6 +22,7 @@ class Camera:
         self.recoil_oy: float = 0.0
 
         # Cached letterbox transform for exact screen <-> virtual <-> world conversion
+        self.integer_scaling: bool = True
         self.view_scale: float = 1.0
         self.view_offset_x: int = 0
         self.view_offset_y: int = 0
@@ -30,13 +31,17 @@ class Camera:
         self._lead_x: float = 0.0
         self._lead_y: float = 0.0
 
-    def update_letterbox(self, screen_w: int, screen_h: int) -> tuple[int, int]:
+    def update_letterbox(self, screen_w: int, screen_h: int, integer_scaling: bool | None = None) -> tuple[int, int]:
         """Recomputes nearest-neighbor letterbox scale and offset; returns (dest_w, dest_h)."""
-        scale = min(screen_w / VIRTUAL_W, screen_h / VIRTUAL_H)
-        if scale <= 0.0:
-            scale = 1.0
-        dw = max(1, int(VIRTUAL_W * scale))
-        dh = max(1, int(VIRTUAL_H * scale))
+        use_int = self.integer_scaling if integer_scaling is None else integer_scaling
+        if use_int and screen_w >= VIRTUAL_W and screen_h >= VIRTUAL_H:
+            scale = float(max(1, min(screen_w // VIRTUAL_W, screen_h // VIRTUAL_H)))
+        else:
+            scale = min(screen_w / VIRTUAL_W, screen_h / VIRTUAL_H)
+            if scale <= 0.0:
+                scale = 1.0
+        dw = max(1, int(round(VIRTUAL_W * scale)))
+        dh = max(1, int(round(VIRTUAL_H * scale)))
         self.view_scale = scale
         self.view_offset_x = (screen_w - dw) // 2
         self.view_offset_y = (screen_h - dh) // 2

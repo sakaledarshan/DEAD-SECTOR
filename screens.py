@@ -290,11 +290,12 @@ def draw_options_screen(
         ("screen_shake_pct", "SCREEN SHAKE", f"{int(round(settings.get('screen_shake_pct', 1.0) * 100))}%", True),
         ("damage_numbers", "DMG NUMBERS", "ON" if settings.get("damage_numbers", True) else "OFF", False),
         ("colorblind_mode", "COLORBLIND", str(settings.get("colorblind_mode", "none")).upper(), False),
+        ("scaling_mode", "SCALING", "INTEGER" if settings.get("scaling_mode", "integer") == "integer" else "FIT", False),
         ("crt", "CRT / SCANLINE", "ON" if crt_enabled else "OFF", False),
     ]
-    y0 = outer.y + 34
+    y0 = outer.y + 30
     for i, (key, label, val_str, is_step) in enumerate(rows):
-        ry = y0 + i * 24
+        ry = y0 + i * 22
         _draw_px_text(surf, label, outer.x + 16, ry + 5, COLOR_WHITE, align="left")
         if is_step:
             minus = pygame.Rect(outer.right - 132, ry, 24, 18)

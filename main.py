@@ -177,8 +177,13 @@ class DeadSectorGame:
         self.fullscreen = False
         self.window_size = (WINDOW_W, WINDOW_H)
         if headless:
-            self.screen = pygame.display.set_mode((VIRTUAL_W, VIRTUAL_H))
+            self.window_size = (VIRTUAL_W, VIRTUAL_H)
+            self.screen = pygame.display.set_mode(self.window_size)
         else:
+            info = pygame.display.Info()
+            max_w = info.current_w - 40 if info.current_w > 480 else WINDOW_W
+            max_h = info.current_h - 80 if info.current_h > 270 else WINDOW_H
+            self.window_size = (min(WINDOW_W, max_w), min(WINDOW_H, max_h))
             self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
 
         # Crisp nearest-neighbor virtual canvas & dedicated lighting surface
@@ -350,6 +355,7 @@ class DeadSectorGame:
 
     def _update_letterbox(self) -> None:
         sw, sh = self.screen.get_size()
+        self.camera.integer_scaling = (self.save.settings.get("scaling_mode", "integer") == "integer")
         self.camera.update_letterbox(sw, sh)
         self.view_scale = self.camera.view_scale
         self.view_offset_x = self.camera.view_offset_x
@@ -583,6 +589,9 @@ class DeadSectorGame:
             cur = str(st.get("colorblind_mode", "none"))
             idx = modes.index(cur) if cur in modes else 0
             st["colorblind_mode"] = modes[(idx + delta) % len(modes)]
+        elif key == "scaling_mode":
+            st["scaling_mode"] = "fit" if st.get("scaling_mode", "integer") == "integer" else "integer"
+            self._update_letterbox()
         elif key == "crt":
             self.presenter.settings.crt_scanlines = not self.presenter.settings.crt_scanlines
         persist_save_data(self.save)
@@ -3902,8 +3911,8 @@ class DeadSectorGame:
 
         # Present 480x270 canvas via optional ModernGL shaders or nearest-neighbor SW fallback!
         self._update_letterbox()
-        dw = max(1, int(VIRTUAL_W * self.view_scale))
-        dh = max(1, int(VIRTUAL_H * self.view_scale))
+        dw = max(1, int(round(VIRTUAL_W * self.view_scale)))
+        dh = max(1, int(round(VIRTUAL_H * self.view_scale)))
         sub_x = self.cam_x - int(self.cam_x)
         sub_y = self.cam_y - int(self.cam_y)
         heat_amt = 1.0 if self.arena.biome.id == "smeltery" else 0.0
