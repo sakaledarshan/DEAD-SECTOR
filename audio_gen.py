@@ -680,6 +680,81 @@ def _synth_pulse_loop() -> pygame.mixer.Sound:
     return _make_sound(out)
 
 
+def _synth_extra_weapon_sfx(kind: str) -> pygame.mixer.Sound:
+    """Compact procedural synth tuned for each of the 8 extra weapons."""
+    rng = random.Random(hash(kind) & 0xFFFF)
+    if kind in ("smg", "minigun"):
+        n = int(SAMPLE_RATE * 0.065)
+        f0 = 310.0 if kind == "smg" else 220.0
+        out = [(math.sin(2.0 * math.pi * f0 * (i / SAMPLE_RATE)) * 0.38 + (rng.random() * 2.0 - 1.0) * 0.62) * math.exp(-i / SAMPLE_RATE * 46.0) * 0.68 for i in range(n)]
+        return _make_sound(out, drive=1.5)
+    if kind == "revolver":
+        n = int(SAMPLE_RATE * 0.22)
+        out = [(math.sin(2.0 * math.pi * (160.0 - 95.0 * (i / n)) * (i / SAMPLE_RATE)) * 0.65 + (rng.random() * 2.0 - 1.0) * 0.55) * math.exp(-i / SAMPLE_RATE * 15.0) * 0.85 for i in range(n)]
+        return _make_sound(out, drive=1.8)
+    if kind == "double_barrel":
+        n = int(SAMPLE_RATE * 0.34)
+        out = [(math.sin(2.0 * math.pi * (120.0 - 70.0 * (i / n)) * (i / SAMPLE_RATE)) * 0.72 + (rng.random() * 2.0 - 1.0) * 0.75) * math.exp(-i / SAMPLE_RATE * 9.5) * 0.92 for i in range(n)]
+        return _make_sound(out, drive=2.0)
+    if kind == "crossbow":
+        n = int(SAMPLE_RATE * 0.14)
+        out = [(math.sin(2.0 * math.pi * (420.0 + 180.0 * (i / n)) * (i / SAMPLE_RATE)) * 0.52 + (rng.random() * 2.0 - 1.0) * 0.25) * math.exp(-i / SAMPLE_RATE * 26.0) * 0.62 for i in range(n)]
+        return _make_sound(out, drive=1.2)
+    if kind == "flamethrower":
+        n = int(SAMPLE_RATE * 0.12)
+        lp = 0.0
+        out = []
+        for i in range(n):
+            lp = lp * 0.78 + (rng.random() * 2.0 - 1.0) * 0.22
+            out.append(lp * math.sin((i / n) * math.pi) * 0.72)
+        return _make_sound(out, drive=1.4)
+    if kind == "railgun":
+        n = int(SAMPLE_RATE * 0.36)
+        out = []
+        ph = 0.0
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            ph += 2.0 * math.pi * (980.0 * math.exp(-t * 5.2) + 85.0) / SAMPLE_RATE
+            out.append((math.sin(ph) * 0.65 + (rng.random() * 2.0 - 1.0) * 0.48) * math.exp(-t * 6.5) * 0.88)
+        return _make_sound(out, drive=2.1)
+    # arc_gun
+    n = int(SAMPLE_RATE * 0.16)
+    out = [math.sin(2.0 * math.pi * (680.0 + 260.0 * math.sin((i / SAMPLE_RATE) * 90.0)) * (i / SAMPLE_RATE)) * math.exp(-i / SAMPLE_RATE * 19.0) * 0.65 for i in range(n)]
+    return _make_sound(out, drive=1.5)
+
+
+def _synth_ui_cue(kind: str) -> pygame.mixer.Sound:
+    if kind == "hover":
+        n = int(SAMPLE_RATE * 0.04)
+        return _make_sound([math.sin(2.0 * math.pi * 680.0 * (i / SAMPLE_RATE)) * math.exp(-i / SAMPLE_RATE * 60.0) * 0.22 for i in range(n)])
+    if kind == "buy":
+        n = int(SAMPLE_RATE * 0.18)
+        out = [math.sin(2.0 * math.pi * (659.25 if i < n // 2 else 987.77) * (i / SAMPLE_RATE)) * math.exp(-(i % (n // 2)) / SAMPLE_RATE * 18.0) * 0.38 for i in range(n)]
+        return _make_sound(out)
+    if kind == "deny":
+        n = int(SAMPLE_RATE * 0.14)
+        return _make_sound([math.sin(2.0 * math.pi * 165.0 * (i / SAMPLE_RATE)) * math.exp(-i / SAMPLE_RATE * 18.0) * 0.42 for i in range(n)], drive=1.4)
+    if kind == "level_up":
+        notes = (440.0, 554.37, 659.25, 880.0)
+        n = int(SAMPLE_RATE * 0.42)
+        out = []
+        for i in range(n):
+            t = i / SAMPLE_RATE
+            idx = min(3, int(t / 0.095))
+            lt = t - idx * 0.095
+            out.append(math.sin(2.0 * math.pi * notes[idx] * t) * math.exp(-lt * 10.0) * 0.42)
+        return _make_sound(out)
+    # heartbeat
+    n = int(SAMPLE_RATE * 0.26)
+    out = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        b1 = math.exp(-t * 28.0) * math.sin(2.0 * math.pi * 58.0 * t)
+        b2 = (math.exp(-(t - 0.14) * 32.0) * math.sin(2.0 * math.pi * 48.0 * (t - 0.14))) if t >= 0.14 else 0.0
+        out.append((b1 * 0.85 + b2 * 0.65) * 0.65)
+    return _make_sound(out)
+
+
 def _synth_train_brake() -> pygame.mixer.Sound:
     """Metallic screech & wheel hiss as the Subway express decelerates to a halt."""
     rng = random.Random(2026)
@@ -752,6 +827,9 @@ class AudioBank:
     def __init__(self) -> None:
         self.enabled = False
         self.muted = False
+        self.master_volume: float = 0.85
+        self.sfx_volume: float = 0.90
+        self.music_volume: float = 0.55
         self.sounds: dict[str, pygame.mixer.Sound | list[pygame.mixer.Sound]] = {}
         self.music_channel: pygame.mixer.Channel | None = None
         self._rng = random.Random(42)
@@ -802,6 +880,19 @@ class AudioBank:
                 "train_brake": _synth_train_brake(),
                 "glass_shatter": _synth_glass_shatter(),
                 "door_slide": _synth_door_slide(),
+                "smg": _synth_extra_weapon_sfx("smg"),
+                "revolver": _synth_extra_weapon_sfx("revolver"),
+                "double_barrel": _synth_extra_weapon_sfx("double_barrel"),
+                "crossbow": _synth_extra_weapon_sfx("crossbow"),
+                "flamethrower": _synth_extra_weapon_sfx("flamethrower"),
+                "minigun": _synth_extra_weapon_sfx("minigun"),
+                "railgun": _synth_extra_weapon_sfx("railgun"),
+                "arc_gun": _synth_extra_weapon_sfx("arc_gun"),
+                "ui_hover": _synth_ui_cue("hover"),
+                "ui_buy": _synth_ui_cue("buy"),
+                "ui_deny": _synth_ui_cue("deny"),
+                "level_up": _synth_ui_cue("level_up"),
+                "heartbeat": _synth_ui_cue("heartbeat"),
                 "pulse": _synth_pulse_loop(),
             }
             self.enabled = True
@@ -816,7 +907,8 @@ class AudioBank:
             return
         snd = self._rng.choice(entry) if isinstance(entry, list) else entry
         try:
-            snd.set_volume(max(0.0, min(1.0, volume)))
+            eff = volume * self.master_volume * self.sfx_volume
+            snd.set_volume(max(0.0, min(1.0, eff)))
             snd.play()
         except Exception:
             pass
@@ -831,7 +923,7 @@ class AudioBank:
             if self.music_channel is None:
                 self.music_channel = pygame.mixer.Channel(0)
             if not self.music_channel.get_busy():
-                snd.set_volume(0.32)
+                snd.set_volume(max(0.0, min(1.0, 0.32 * self.master_volume * self.music_volume)))
                 self.music_channel.play(snd, loops=-1)
         except Exception:
             pass
@@ -848,7 +940,8 @@ class AudioBank:
         if not self.enabled or self.muted or self.music_channel is None:
             return
         try:
-            self.music_channel.set_volume(max(0.0, min(1.0, volume)))
+            eff = volume * self.master_volume * self.music_volume
+            self.music_channel.set_volume(max(0.0, min(1.0, eff)))
         except Exception:
             pass
 

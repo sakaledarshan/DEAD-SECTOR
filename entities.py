@@ -103,8 +103,10 @@ class Player:
         self.damage_mult = 1.0
 
         self.weapon_idx = 1  # Start with iconic Shotgun just like the cover reference!
-        self.mags: list[int] = [w.mag_size for w in WEAPONS]
-        self.reserves: list[int] = [w.start_reserve for w in WEAPONS]
+        self.loadout: list[WeaponSpec] = list(WEAPONS)
+        self.evolved_weapons: dict[str, tuple[str, float]] = {}
+        self.mags: list[int] = [w.mag_size for w in self.loadout]
+        self.reserves: list[int] = [w.start_reserve for w in self.loadout]
         self.grenades = PLAYER_START_GRENADES
         self.max_grenades = PLAYER_MAX_GRENADES
         self.armor = 0
@@ -148,7 +150,28 @@ class Player:
 
     @property
     def weapon(self) -> WeaponSpec:
-        return WEAPONS[self.weapon_idx]
+        return self.loadout[self.weapon_idx]
+
+    @property
+    def weapons(self) -> list[WeaponSpec]:
+        return self.loadout
+
+    def equip_weapon(self, spec: WeaponSpec, slot: int | None = None) -> int:
+        """Equips any WeaponSpec into the player's 4-slot loadout; returns slot index."""
+        for i, w in enumerate(self.loadout):
+            if w.id == spec.id:
+                self.weapon_idx = i
+                self.mags[i] = spec.mag_size
+                self.reserves[i] = min(spec.max_reserve, self.reserves[i] + spec.ammo_pickup * 2)
+                return i
+        target = self.weapon_idx if slot is None else max(0, min(len(self.loadout) - 1, slot))
+        self.loadout[target] = spec
+        self.mags[target] = spec.mag_size
+        self.reserves[target] = spec.start_reserve
+        self.weapon_idx = target
+        self.reloading = False
+        self.reload_timer = 0.0
+        return target
 
     @property
     def mag(self) -> int:
@@ -167,7 +190,7 @@ class Player:
         self.reserves[self.weapon_idx] = val
 
     def switch_weapon(self, idx: int) -> bool:
-        idx %= len(WEAPONS)
+        idx %= len(self.loadout)
         if idx == self.weapon_idx:
             return False
         self.weapon_idx = idx
@@ -225,7 +248,7 @@ class Player:
         return True
 
     def refill_ammo(self) -> None:
-        for i, w in enumerate(WEAPONS):
+        for i, w in enumerate(self.loadout):
             if w.infinite_reserve:
                 self.mags[i] = w.mag_size
             else:

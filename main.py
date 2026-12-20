@@ -15,15 +15,25 @@ from animation_system import AnimationLibrary
 from camera import Camera
 from combat import apply_enemy_separation_fast
 from gpu_presenter import GPUPresenter
-from data_tables import DIFFICULTIES, PERKS, PerkSpec, SURVIVORS
+from data_tables import (
+    DIFFICULTIES,
+    EXTRA_WEAPONS,
+    PERKS,
+    PerkSpec,
+    SURVIVORS,
+    WEAPON_EVOLUTIONS,
+    daily_seed_info,
+)
 from debug_overlay import draw_debug_overlay
 from screens import (
     META_UPGRADE_DEFS,
     SUPPLY_SHOP_ITEMS,
     WEAPON_UNLOCK_COSTS,
     draw_meta_hub,
+    draw_options_screen,
     draw_run_summary,
     draw_supply_shop_bar,
+    draw_victory_screen,
     meta_upgrade_cost,
 )
 from level_debug_overlay import draw_level_debug_overlay
@@ -130,6 +140,7 @@ from settings import (
     PLAYER_DASH_SPEED,
     PLAYER_BASE_SPEED,
     PLAYER_MAX_GRENADES,
+    WEAPONS,
     STATE_BOSS_INTRO,
     STATE_GAME_OVER,
     STATE_META_HUB,
@@ -206,6 +217,21 @@ class DeadSectorGame:
         self.meta_back_rect = pygame.Rect(0, 0, 0, 0)
         self.title_meta_rect = pygame.Rect(0, 0, 0, 0)
         self.shop_actions: list[tuple[pygame.Rect, str, int]] = []
+        self.selected_diff_idx: int = 1
+        self.selected_survivor_idx: int = 0
+        self.daily_mode: bool = False
+        self.daily_modifier: str = ""
+        self.victory_shown: bool = False
+        self.options_return_state: str = STATE_TITLE
+        self.options_actions: list[tuple[pygame.Rect, str, int]] = []
+        self.options_back_rect = pygame.Rect(0, 0, 0, 0)
+        self.victory_cont_rect = pygame.Rect(0, 0, 0, 0)
+        self.victory_title_rect = pygame.Rect(0, 0, 0, 0)
+        self.title_diff_rect = pygame.Rect(0, 0, 0, 0)
+        self.title_surv_rect = pygame.Rect(0, 0, 0, 0)
+        self.title_daily_rect = pygame.Rect(0, 0, 0, 0)
+        self.title_opt_rect = pygame.Rect(0, 0, 0, 0)
+        self._apply_audio_settings()
         self.show_debug: bool = False
         self.show_level_debug: bool = False
         self.pressure_points: list[tuple[float, float]] = []
@@ -404,7 +430,41 @@ class DeadSectorGame:
         self.decoys.clear()
         self.banish_mode = False
         self._run_ended_emitted = False
+        self.victory_shown = False
+        self.difficulty = DIFFICULTIES[self.selected_diff_idx % len(DIFFICULTIES)]
+        if self.daily_mode:
+            _, d_seed, d_mod = daily_seed_info()
+            self.custom_seed = d_seed
+            self.rng.seed(d_seed)
+            self.daily_modifier = d_mod
+        else:
+            self.daily_modifier = ""
         self.player = Player(*self.arena.player_spawn)
+        # Apply selected Survivor stats & passive
+        surv = SURVIVORS[self.selected_survivor_idx % len(SURVIVORS)]
+        if surv.id not in self.save.unlocked_characters:
+            surv = SURVIVORS[0]
+        all_w = {w.id: w for w in (*WEAPONS, *EXTRA_WEAPONS)}
+        if surv.start_weapon in all_w:
+            self.player.equip_weapon(all_w[surv.start_weapon], slot=1)
+        self.player.max_hp = max(3, self.player.max_hp + surv.hp_bonus)
+        self.player.speed_mult *= surv.speed_mult
+        if surv.id == "breacher":
+            self.perks.mods.knockback_mult += 0.35
+        elif surv.id == "scout":
+            self.perks.mods.dash_cd_mult = max(0.35, self.perks.mods.dash_cd_mult * 0.80)
+        elif surv.id == "pyro":
+            self.perks.mods.burn_chance = min(1.0, self.perks.mods.burn_chance + 0.30)
+        # Apply daily modifier
+        if self.daily_modifier == "INSTANT RELOAD":
+            self.perks.mods.reload_mult += 1.5
+        elif self.daily_modifier == "EXPLOSIVE DAY":
+            self.perks.mods.barrel_bonus += 2
+            self.perks.mods.blast_dmg_mult += 0.45
+        elif self.daily_modifier == "CRIT FRENZY":
+            self.perks.mods.crit_chance = min(0.85, self.perks.mods.crit_chance + 0.35)
+        elif self.daily_modifier == "FAST RUNNERS":
+            self.perks.mods.speed_mult += 0.18
         # Apply permanent meta upgrades safely
         self.player.max_hp += min(6, self.save.meta_upgrades.get("max_hp", 0))
         self.player.hp = self.player.max_hp
@@ -492,9 +552,48 @@ class DeadSectorGame:
                     self.arena.barrels.append(ExplosiveBarrel(bx, by))
                     break
 
+    def _apply_audio_settings(self) -> None:
+        st = self.save.settings
+        self.audio.master_volume = max(0.0, min(1.0, float(st.get("master_volume", 0.85))))
+        self.audio.sfx_volume = max(0.0, min(1.0, float(st.get("sfx_volume", 0.90))))
+        self.audio.music_volume = max(0.0, min(1.0, float(st.get("music_volume", 0.55))))
+        self.audio.set_ambient_volume(0.32)
+
+    def _adjust_option(self, key: str, delta: int) -> None:
+        st = self.save.settings
+        if key in ("master_volume", "sfx_volume", "music_volume", "screen_shake_pct"):
+            cur = float(st.get(key, 1.0))
+            st[key] = round(max(0.0, min(1.5 if key == "screen_shake_pct" else 1.0, cur + delta * 0.10)), 2)
+            self._apply_audio_settings()
+        elif key == "damage_numbers":
+            st["damage_numbers"] = not bool(st.get("damage_numbers", True))
+        elif key == "colorblind_mode":
+            modes = ("none", "protanopia", "deuteranopia", "tritanopia")
+            cur = str(st.get("colorblind_mode", "none"))
+            idx = modes.index(cur) if cur in modes else 0
+            st["colorblind_mode"] = modes[(idx + delta) % len(modes)]
+        elif key == "crt":
+            self.presenter.crt = not self.presenter.crt
+        persist_save_data(self.save)
+        self.audio.play("ui_hover", 0.7)
+
+    def _check_weapon_evolutions(self) -> None:
+        p = self.player
+        for w in p.loadout:
+            if w.id in p.evolved_weapons:
+                continue
+            for (wid, tag), (ev_name, dmg_m, _) in WEAPON_EVOLUTIONS.items():
+                if wid == w.id and self.perks.mods.tags.get(tag, 0) >= 1:
+                    p.evolved_weapons[w.id] = (ev_name, dmg_m)
+                    self.audio.play("level_up", 0.85)
+                    self.texts.append(FloatingText(p.x, p.y - 26, f"EVOLVED: {ev_name}!", COLOR_GOLD, life=1.6))
+                    break
+
     def _player_damage_mult(self) -> float:
         ov = 2.0 if self.player.overcharge_timer > 0 else 1.0
-        return self.player.damage_mult * self.perks.mods.damage_mult * ov
+        ev = self.player.evolved_weapons.get(self.player.weapon.id)
+        ev_m = ev[1] if ev is not None else 1.0
+        return self.player.damage_mult * self.perks.mods.damage_mult * ov * ev_m
 
     def _player_speed_mult(self) -> float:
         return min(2.2, self.player.speed_mult * self.perks.mods.speed_mult)
@@ -529,6 +628,7 @@ class DeadSectorGame:
                 self.player.grenades = min(self.player.max_grenades, self.player.grenades + int(upg.stat_val))
             elif upg.stat_key == "turret_charge" and len(self.turrets) == 0:
                 self._deploy_turret()
+            self._check_weapon_evolutions()
         else:
             # Fallback UpgradeSpec mapped straight through PerkModifiers
             if upg.id == "hp_up":
@@ -745,7 +845,7 @@ class DeadSectorGame:
         p.recoil = 1.0
         p.muzzle_flash = 0.075
         self.muzzle_world_light = 0.095
-        self.shake = max(self.shake, w.shake)
+        self.shake = max(self.shake, w.shake * float(self.save.settings.get("screen_shake_pct", 1.0)))
         self.audio.play(w.id, 0.82 if w.id != "shotgun" else 0.92)
         self.bus.emit(EV_WEAPON_FIRED, weapon=w.id, count=1)
 
@@ -764,6 +864,8 @@ class DeadSectorGame:
         pierce_n = self.perks.mods.pierce
         half_spread = math.radians(w.spread_deg) * 0.5
 
+        evolved = p.weapon.id in p.evolved_weapons
+        tr_col = COLOR_CYAN if evolved else w.tracer_color
         for _ in range(w.pellets):
             ang = p.aim_angle + self.rng.uniform(-half_spread, half_spread)
             vx = math.cos(ang) * w.bullet_speed
@@ -772,7 +874,7 @@ class DeadSectorGame:
                 Bullet(
                     x=mx, y=my, vx=vx, vy=vy,
                     damage=dmg_each, knockback=kb_each,
-                    color=w.tracer_color, tracer_len=w.tracer_len,
+                    color=tr_col, tracer_len=w.tracer_len * (1.25 if evolved else 1.0),
                     prev_x=mx, prev_y=my, pierce=pierce_n,
                 )
             )
@@ -1055,6 +1157,10 @@ class DeadSectorGame:
                 self.pickups.append(Pickup(e.x - 14, e.y, "medkit"))
                 self.pickups.append(Pickup(e.x, e.y + 8, "ammo"))
                 self.pickups.append(Pickup(e.x + 14, e.y, "overcharge"))
+                if any(w.id in self.save.unlocked_weapons for w in EXTRA_WEAPONS):
+                    self.pickups.append(Pickup(e.x, e.y - 12, "weapon_crate"))
+        elif drop_roll < 0.03 * self.perks.mods.luck_mult and any(w.id in self.save.unlocked_weapons for w in EXTRA_WEAPONS):
+            self.pickups.append(Pickup(e.x, e.y, "weapon_crate"))
         elif drop_roll < 0.16 * self.perks.mods.luck_mult:
             kind = self.rng.choices(
                 ["ammo", "medkit", "grenade", "overcharge"],
@@ -1179,8 +1285,30 @@ class DeadSectorGame:
                     elif ev.key == pygame.K_h:
                         self.state = STATE_META_HUB
                         self.audio.play("ui", 0.65)
+                    elif ev.key == pygame.K_o:
+                        self.options_return_state = STATE_TITLE
+                        self.state = STATE_OPTIONS
+                        self.audio.play("ui", 0.65)
+                    elif ev.key == pygame.K_d:
+                        self.selected_diff_idx = (self.selected_diff_idx + 1) % len(DIFFICULTIES)
+                        self.audio.play("ui_hover", 0.7)
+                    elif ev.key == pygame.K_c:
+                        self.selected_survivor_idx = (self.selected_survivor_idx + 1) % len(SURVIVORS)
+                        self.audio.play("ui_hover", 0.7)
                     elif ev.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        self.daily_mode = False
                         self.start_new_run()
+                elif self.state == STATE_OPTIONS:
+                    if ev.key in (pygame.K_ESCAPE, pygame.K_o):
+                        self.state = self.options_return_state
+                        self.audio.play("ui", 0.55)
+                elif self.state == STATE_VICTORY:
+                    if ev.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        self.state = STATE_WAVE_CLEAR
+                    elif ev.key == pygame.K_ESCAPE:
+                        self._emit_run_end_once()
+                        self.state = STATE_TITLE
+                        self._setup_title_demo(self.selected_biome_idx)
                 elif self.state == STATE_META_HUB:
                     if ev.key in (pygame.K_ESCAPE, pygame.K_h):
                         self.state = STATE_TITLE
@@ -1269,6 +1397,10 @@ class DeadSectorGame:
                     if ev.key in (pygame.K_p, pygame.K_ESCAPE):
                         self.state = STATE_PLAYING
                         pygame.mouse.set_visible(False)
+                    elif ev.key == pygame.K_o:
+                        self.options_return_state = STATE_PAUSED
+                        self.state = STATE_OPTIONS
+                        self.audio.play("ui", 0.65)
                     elif ev.key == pygame.K_r:
                         self._emit_run_end_once()
                         self.start_new_run()
@@ -1304,8 +1436,37 @@ class DeadSectorGame:
                     if self.title_meta_rect.collidepoint(vx, vy):
                         self.state = STATE_META_HUB
                         self.audio.play("ui", 0.65)
-                    elif self.title_play_rect.collidepoint(vx, vy):
+                    elif self.title_opt_rect.collidepoint(vx, vy):
+                        self.options_return_state = STATE_TITLE
+                        self.state = STATE_OPTIONS
+                        self.audio.play("ui", 0.65)
+                    elif self.title_diff_rect.collidepoint(vx, vy):
+                        self.selected_diff_idx = (self.selected_diff_idx + 1) % len(DIFFICULTIES)
+                        self.audio.play("ui_hover", 0.7)
+                    elif self.title_surv_rect.collidepoint(vx, vy):
+                        self.selected_survivor_idx = (self.selected_survivor_idx + 1) % len(SURVIVORS)
+                        self.audio.play("ui_hover", 0.7)
+                    elif self.title_daily_rect.collidepoint(vx, vy):
+                        self.daily_mode = True
                         self.start_new_run()
+                    elif self.title_play_rect.collidepoint(vx, vy):
+                        self.daily_mode = False
+                        self.start_new_run()
+                elif self.state == STATE_OPTIONS and ev.button == 1:
+                    if self.options_back_rect.collidepoint(vx, vy):
+                        self.state = self.options_return_state
+                        self.audio.play("ui", 0.55)
+                    for r, k, d in self.options_actions:
+                        if r.collidepoint(vx, vy):
+                            self._adjust_option(k, d)
+                            break
+                elif self.state == STATE_VICTORY and ev.button == 1:
+                    if self.victory_cont_rect.collidepoint(vx, vy):
+                        self.state = STATE_WAVE_CLEAR
+                    elif self.victory_title_rect.collidepoint(vx, vy):
+                        self._emit_run_end_once()
+                        self.state = STATE_TITLE
+                        self._setup_title_demo(self.selected_biome_idx)
                 elif self.state == STATE_META_HUB and ev.button == 1:
                     if self.meta_back_rect.collidepoint(vx, vy):
                         self.state = STATE_TITLE
@@ -2100,6 +2261,16 @@ class DeadSectorGame:
                 elif pu.kind == "overcharge":
                     p.overcharge_timer = OVERCHARGE_DURATION
                     self.texts.append(FloatingText(pu.x, pu.y - 10, "2X DAMAGE!", COLOR_YELLOW))
+                elif pu.kind == "weapon_crate":
+                    unlocked = [w for w in EXTRA_WEAPONS if w.id in self.save.unlocked_weapons]
+                    if unlocked:
+                        chosen_w = self.rng.choice(unlocked)
+                        p.equip_weapon(chosen_w)
+                        self._check_weapon_evolutions()
+                        self.texts.append(FloatingText(pu.x, pu.y - 14, f"EQUIPPED: {chosen_w.hud_label}!", COLOR_CYAN, life=1.3))
+                    else:
+                        p.refill_ammo()
+                        self.texts.append(FloatingText(pu.x, pu.y - 10, "+AMMO", COLOR_GOLD))
                 continue
             if pu.life > 0:
                 alive_pu.append(pu)
@@ -2192,7 +2363,11 @@ class DeadSectorGame:
             self.bus.emit(EV_WAVE_CLEARED, wave=self.wave_num)
             drafted = self.perks.draft(3)
             self.wave_clear_choices = drafted if drafted else self.rng.sample(UPGRADES, k=3)
-            self.state = STATE_WAVE_CLEAR
+            if self.wave_num == 24 and not self.victory_shown:
+                self.victory_shown = True
+                self.state = STATE_VICTORY
+            else:
+                self.state = STATE_WAVE_CLEAR
             self.shake = 0.0
             self.mouse_left_down = False
             self.shoot_buffer = 0.0
@@ -3553,14 +3728,36 @@ class DeadSectorGame:
             self.title_card_rects, self.title_play_rect = draw_title_screen(
                 self.canvas, self.assets, self.selected_biome_idx, self.high_score, self.time
             )
-            # Crisp META HUB shortcut button top-right of title screen
-            self.title_meta_rect = pygame.Rect(VIRTUAL_W - 96, 6, 88, 16)
-            hov_m = self.title_meta_rect.collidepoint(*self.mouse_virt)
-            pygame.draw.rect(self.canvas, (26, 34, 48) if hov_m else (16, 20, 30), self.title_meta_rect)
-            pygame.draw.rect(self.canvas, COLOR_GOLD if hov_m else COLOR_CYAN, self.title_meta_rect, 1)
+            # Crisp top-row controls: [D] DIFF | [C] SURV | [DAILY] | [O] OPT | [H] META
             f_tiny = self.assets.get_font(8)
-            lbl_s = f_tiny.render("META HUB [H]", False, COLOR_GOLD if hov_m else COLOR_WHITE)
-            self.canvas.blit(lbl_s, (self.title_meta_rect.centerx - lbl_s.get_width() // 2, self.title_meta_rect.y + 4))
+            diff_cur = DIFFICULTIES[self.selected_diff_idx % len(DIFFICULTIES)]
+            surv_cur = SURVIVORS[self.selected_survivor_idx % len(SURVIVORS)]
+            surv_locked = surv_cur.id not in self.save.unlocked_characters
+            self.title_diff_rect = pygame.Rect(6, 6, 86, 16)
+            self.title_surv_rect = pygame.Rect(96, 6, 102, 16)
+            self.title_daily_rect = pygame.Rect(202, 6, 82, 16)
+            self.title_opt_rect = pygame.Rect(VIRTUAL_W - 164, 6, 64, 16)
+            self.title_meta_rect = pygame.Rect(VIRTUAL_W - 96, 6, 90, 16)
+            for rect, txt, col in (
+                (self.title_diff_rect, f"[D] {diff_cur.name}", COLOR_GOLD if diff_cur.id != "nightmare" else COLOR_RED_BRIGHT),
+                (self.title_surv_rect, f"[C] {surv_cur.name}{'*' if surv_locked else ''}", COLOR_GRAY if surv_locked else COLOR_GREEN),
+                (self.title_daily_rect, "DAILY RUN", COLOR_ORANGE),
+                (self.title_opt_rect, "[O] OPT", COLOR_CYAN),
+                (self.title_meta_rect, "[H] META HUB", COLOR_GOLD),
+            ):
+                hov = rect.collidepoint(*self.mouse_virt)
+                pygame.draw.rect(self.canvas, (26, 34, 48) if hov else (16, 20, 30), rect)
+                pygame.draw.rect(self.canvas, COLOR_WHITE if hov else col, rect, 1)
+                ls = f_tiny.render(txt, False, COLOR_WHITE if hov else col)
+                self.canvas.blit(ls, (rect.centerx - ls.get_width() // 2, rect.y + 4))
+        elif self.state == STATE_OPTIONS:
+            self.options_actions, self.options_back_rect = draw_options_screen(
+                self.canvas, self.assets, self.save.settings, self.presenter.crt, self.mouse_virt
+            )
+        elif self.state == STATE_VICTORY:
+            self.victory_cont_rect, self.victory_title_rect = draw_victory_screen(
+                self.canvas, self.assets, self.score, self.wave_num, self.kills, self.mouse_virt
+            )
         elif self.state == STATE_META_HUB:
             self.meta_tab_rects, self.meta_buy_actions, self.meta_back_rect = draw_meta_hub(
                 self.canvas, self.assets, self.save, self.meta_tab, self.mouse_virt
@@ -3573,6 +3770,8 @@ class DeadSectorGame:
                 remaining, self.audio.muted, self.auto_fire, self.combo,
                 mine_charges=self.perks.mods.mine_charges,
                 turret_charges=self.perks.mods.turret_charges,
+                xp_ratio=self.perks.xp / max(1.0, self.perks.xp_next),
+                level=self.perks.level,
             )
             if self.state == STATE_BOSS_INTRO and self.boss_intro.active:
                 active_bosses = [e for e in self.enemies if not e.dead and e.spec.boss]

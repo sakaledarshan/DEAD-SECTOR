@@ -260,3 +260,85 @@ def draw_run_summary(
     _draw_btn(surf, assets, retry_rect, "RETRY [R]", COLOR_GREEN, hovered=retry_rect.collidepoint(*hover_pos))
     _draw_btn(surf, assets, title_rect, "TITLE [ESC]", COLOR_GOLD, hovered=title_rect.collidepoint(*hover_pos))
     return retry_rect, title_rect
+
+
+# ---------------------------------------------------------------------------
+# Options Screen (Audio, Shake, Damage Numbers, Colorblind, CRT)
+# ---------------------------------------------------------------------------
+
+def draw_options_screen(
+    surf: pygame.Surface,
+    assets,
+    settings: dict,
+    crt_enabled: bool,
+    hover_pos: tuple[float, float],
+) -> tuple[list[tuple[pygame.Rect, str, int]], pygame.Rect]:
+    """Draws consistent dark-slate Options screen. Returns (actions, back_rect)."""
+    veil = pygame.Surface((VIRTUAL_W, VIRTUAL_H), pygame.SRCALPHA)
+    veil.fill((8, 10, 16, 232))
+    surf.blit(veil, (0, 0))
+
+    outer = pygame.Rect(42, 16, VIRTUAL_W - 84, VIRTUAL_H - 32)
+    _draw_panel(surf, outer, COLOR_CYAN)
+    _draw_text(surf, assets.get_font(12), "OPTIONS", outer.centerx, outer.y + 8, COLOR_CYAN, align="center")
+
+    actions: list[tuple[pygame.Rect, str, int]] = []
+    rows = [
+        ("master_volume", "MASTER VOLUME", f"{int(round(settings.get('master_volume', 0.85) * 100))}%", True),
+        ("sfx_volume", "SFX VOLUME", f"{int(round(settings.get('sfx_volume', 0.90) * 100))}%", True),
+        ("music_volume", "MUSIC VOLUME", f"{int(round(settings.get('music_volume', 0.55) * 100))}%", True),
+        ("screen_shake_pct", "SCREEN SHAKE", f"{int(round(settings.get('screen_shake_pct', 1.0) * 100))}%", True),
+        ("damage_numbers", "DMG NUMBERS", "ON" if settings.get("damage_numbers", True) else "OFF", False),
+        ("colorblind_mode", "COLORBLIND", str(settings.get("colorblind_mode", "none")).upper(), False),
+        ("crt", "CRT / SCANLINE", "ON" if crt_enabled else "OFF", False),
+    ]
+    y0 = outer.y + 34
+    for i, (key, label, val_str, is_step) in enumerate(rows):
+        ry = y0 + i * 24
+        _draw_px_text(surf, label, outer.x + 16, ry + 5, COLOR_WHITE, align="left")
+        if is_step:
+            minus = pygame.Rect(outer.right - 132, ry, 24, 18)
+            plus = pygame.Rect(outer.right - 42, ry, 24, 18)
+            _draw_btn(surf, assets, minus, "-", COLOR_GOLD, hovered=minus.collidepoint(*hover_pos))
+            _draw_px_text(surf, val_str, outer.right - 75, ry + 5, COLOR_CYAN, align="center")
+            _draw_btn(surf, assets, plus, "+", COLOR_GOLD, hovered=plus.collidepoint(*hover_pos))
+            actions.append((minus, key, -1))
+            actions.append((plus, key, 1))
+        else:
+            tog = pygame.Rect(outer.right - 132, ry, 114, 18)
+            _draw_btn(surf, assets, tog, val_str, COLOR_GREEN if val_str not in ("OFF", "NONE") else HUD_BORDER, hovered=tog.collidepoint(*hover_pos))
+            actions.append((tog, key, 1))
+
+    back_rect = pygame.Rect(outer.centerx - 48, outer.bottom - 26, 96, 18)
+    _draw_btn(surf, assets, back_rect, "DONE [ESC]", COLOR_GOLD, hovered=back_rect.collidepoint(*hover_pos))
+    return actions, back_rect
+
+
+# ---------------------------------------------------------------------------
+# Victory Screen (after clearing Wave 24!)
+# ---------------------------------------------------------------------------
+
+def draw_victory_screen(
+    surf: pygame.Surface,
+    assets,
+    score: int,
+    wave_num: int,
+    kills: int,
+    hover_pos: tuple[float, float],
+) -> tuple[pygame.Rect, pygame.Rect]:
+    veil = pygame.Surface((VIRTUAL_W, VIRTUAL_H), pygame.SRCALPHA)
+    veil.fill((10, 14, 12, 224))
+    surf.blit(veil, (0, 0))
+
+    panel = pygame.Rect(48, 36, VIRTUAL_W - 96, VIRTUAL_H - 72)
+    _draw_panel(surf, panel, COLOR_GOLD)
+    _draw_text(surf, assets.get_font(16), "SECTOR CLEARED!", panel.centerx, panel.y + 18, COLOR_GOLD, align="center")
+    _draw_px_text(surf, f"ALL 24 WAVES SURVIVED  //  SCORE {score:,}", panel.centerx, panel.y + 52, COLOR_CYAN, align="center")
+    _draw_px_text(surf, f"WAVE {wave_num:02d}   |   KILLS {kills}", panel.centerx, panel.y + 72, COLOR_WHITE, align="center")
+    _draw_px_text(surf, "THE DEAD KEEP COMING... READY FOR ENDLESS?", panel.centerx, panel.y + 98, COLOR_MUTED, align="center")
+
+    cont_rect = pygame.Rect(panel.centerx - 128, panel.bottom - 38, 120, 22)
+    title_rect = pygame.Rect(panel.centerx + 8, panel.bottom - 38, 120, 22)
+    _draw_btn(surf, assets, cont_rect, "CONTINUE ENDLESS", COLOR_GREEN, hovered=cont_rect.collidepoint(*hover_pos))
+    _draw_btn(surf, assets, title_rect, "RETURN TO TITLE", COLOR_GOLD, hovered=title_rect.collidepoint(*hover_pos))
+    return cont_rect, title_rect

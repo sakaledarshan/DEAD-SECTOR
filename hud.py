@@ -190,6 +190,8 @@ def draw_hud(
     combo: int = 0,
     mine_charges: int = 0,
     turret_charges: int = 0,
+    xp_ratio: float = 0.0,
+    level: int = 1,
 ) -> None:
     """Draws the iconic 26 px dark slate top arcade HUD bar."""
     pygame.draw.rect(surf, HUD_BG, (0, 0, VIRTUAL_W, HUD_H))
@@ -225,8 +227,17 @@ def draw_hud(
     if fill_w > 0:
         col = COLOR_CYAN if dash_ratio >= 0.99 else (72, 152, 186)
         pygame.draw.rect(surf, col, (bar_x + 1, 17, fill_w, 2))
+    if player.armor > 0:
+        for ai in range(min(6, player.armor)):
+            ax = bar_x + bar_w + 3 + ai * 5
+            pygame.draw.rect(surf, OUTLINE, (ax, bar_y + 1, 4, 7))
+            pygame.draw.rect(surf, COLOR_CYAN, (ax + 1, bar_y + 2, 2, 5))
     if player.overcharge_timer > 0:
         _draw_px_text(surf, "2X!", bar_x + st_w + 4, 15, COLOR_YELLOW)
+    # Thin XP progress strip along bottom border of top HUD bar
+    if xp_ratio > 0.0:
+        xw = int(VIRTUAL_W * max(0.0, min(1.0, xp_ratio)))
+        pygame.draw.rect(surf, (88, 224, 156), (0, HUD_H - 2, xw, 1))
 
     # --- Center-Left: SCORE ---
     _draw_text(surf, f_hud, f"SCORE: {score:06,d}", 104, 4, COLOR_GOLD)
@@ -244,7 +255,7 @@ def draw_hud(
 
     # --- Right: AMMO + pixel weapon icon + grenades ---
     w = player.weapon
-    icon = assets.hud_weapons.get(w.id)
+    icon = assets.hud_weapons.get(w.id) or assets.hud_weapons.get("rifle")
     icon_x = VIRTUAL_W - (icon.get_width() + 5 if icon else 42)
     if icon:
         surf.blit(icon, (icon_x, 2))
@@ -266,20 +277,22 @@ def draw_hud(
         ammo_col = COLOR_WHITE if player.mag > 0 else COLOR_RED_BRIGHT
     _draw_text(surf, f_hud, ammo_txt, icon_x - 5, 3, ammo_col, align="right")
 
-    # Grenade icons & active weapon indicator + optional mine/turret charges
+    # Grenade icons & active weapon indicator + optional mine/turret charges + evolved label
     gr_icon = assets.hud_weapons.get("grenade")
     gx = VIRTUAL_W - 8
     for i in range(player.grenades):
         if gr_icon:
             surf.blit(gr_icon, (gx - gr_icon.get_width(), 13))
         gx -= 8
+    ev_info = getattr(player, "evolved_weapons", {}).get(w.id)
+    w_lbl = ev_info[0] if ev_info is not None else w.hud_label
     dep_bits = []
     if mine_charges > 0:
         dep_bits.append(f"[E]M:{mine_charges}")
     if turret_charges > 0:
         dep_bits.append(f"[T]T:{turret_charges}")
     dep_txt = ("  " + " ".join(dep_bits)) if dep_bits else ""
-    _draw_px_text(surf, f"[{player.weapon_idx + 1}] {w.hud_label}{dep_txt}", icon_x - 5, 16, COLOR_GRAY, align="right")
+    _draw_px_text(surf, f"[{player.weapon_idx + 1}] {w_lbl}{dep_txt}", icon_x - 5, 16, COLOR_CYAN if ev_info else COLOR_GRAY, align="right")
 
 
 def draw_crosshair(surf: pygame.Surface, x: int, y: int, reloading: bool = False, in_water: bool = False) -> None:
