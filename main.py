@@ -374,8 +374,19 @@ class DeadSectorGame:
     # Coordinate mapping & display scaling
     # ------------------------------------------------------------------
 
+    def _live_window_size(self) -> tuple[int, int]:
+        if self.headless:
+            return self.screen.get_size()
+        try:
+            w, h = pygame.display.get_window_size()
+            if w > 0 and h > 0:
+                return w, h
+        except Exception:
+            pass
+        return self.screen.get_size()
+
     def _update_letterbox(self) -> None:
-        sw, sh = self.screen.get_size()
+        sw, sh = self._live_window_size()
         self.camera.integer_scaling = (self.save.settings.get("scaling_mode", "integer") == "integer")
         self.camera.update_letterbox(sw, sh)
         self.view_scale = self.camera.view_scale
@@ -383,7 +394,7 @@ class DeadSectorGame:
         self.view_offset_y = self.camera.view_offset_y
 
     def screen_to_virtual(self, sx: int, sy: int) -> tuple[float, float]:
-        sw, sh = self.screen.get_size()
+        sw, sh = self._live_window_size()
         vx, vy = self.camera.screen_to_virtual(sx, sy, sw, sh)
         self.view_scale = self.camera.view_scale
         self.view_offset_x = self.camera.view_offset_x
@@ -397,11 +408,30 @@ class DeadSectorGame:
         if self.headless:
             return
         self.fullscreen = not self.fullscreen
-        gl_flag = (pygame.OPENGL | pygame.DOUBLEBUF) if getattr(self, "_use_gl_window", False) else 0
-        if self.fullscreen:
-            self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN | gl_flag)
+        if getattr(self, "_use_gl_window", False):
+            # Prefer SDL2's native context-preserving fullscreen toggle (no GL context loss!)
+            try:
+                pygame.display.toggle_fullscreen()
+                self._update_letterbox()
+                return
+            except Exception:
+                pass
+            self.screen = pygame.display.set_mode(
+                (0, 0) if self.fullscreen else self.window_size,
+                (pygame.FULLSCREEN if self.fullscreen else pygame.RESIZABLE) | pygame.OPENGL | pygame.DOUBLEBUF,
+            )
+            self.presenter.reinit_gl()
+            if self.presenter.backend != "opengl":
+                self._use_gl_window = False
+                self.screen = pygame.display.set_mode(
+                    (0, 0) if self.fullscreen else self.window_size,
+                    pygame.FULLSCREEN if self.fullscreen else pygame.RESIZABLE,
+                )
         else:
-            self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE | gl_flag)
+            if self.fullscreen:
+                self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            else:
+                self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
         self._update_letterbox()
 
     # ------------------------------------------------------------------
@@ -1333,7 +1363,9 @@ class DeadSectorGame:
                 self.running = False
             elif ev.type == pygame.VIDEORESIZE and not self.fullscreen:
                 self.window_size = (max(480, ev.w), max(270, ev.h))
-                self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
+                # Never call set_mode() when OpenGL is active — on Windows SDL2 that destroys the GL context!
+                if not getattr(self, "_use_gl_window", False):
+                    self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
                 self._update_letterbox()
             elif ev.type == pygame.MOUSEMOTION:
                 self.mouse_virt = self.screen_to_virtual(*ev.pos)
@@ -4103,6 +4135,12 @@ class DeadSectorGame:
             water=water_amt,
             grade=BIOME_COLOR_GRADES.get(self.arena.biome.id, (1.0, 1.0, 1.0)),
         )
+        if not self.headless and getattr(self, "_use_gl_window", False) and self.presenter.backend != "opengl":
+            self._use_gl_window = False
+            self.screen = pygame.display.set_mode(
+                (0, 0) if self.fullscreen else self._live_window_size(),
+                pygame.FULLSCREEN if self.fullscreen else pygame.RESIZABLE,
+            )
 
     # ------------------------------------------------------------------
     # Main loop & headless verification snapshot mode

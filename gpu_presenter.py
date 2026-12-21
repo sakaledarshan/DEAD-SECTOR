@@ -169,6 +169,15 @@ class GPUPresenter:
             self._scan_surf = s
         return self._scan_surf
 
+    def reinit_gl(self) -> None:
+        """Rebuilds ModernGL context/shaders cleanly after an OS display-mode switch if needed."""
+        self._ctx = None
+        self._prog = None
+        self._vao = None
+        self._tex = None
+        if HAS_MODERNGL:
+            self._try_init_gl()
+
     def present(
         self,
         screen: pygame.Surface,
@@ -188,27 +197,37 @@ class GPUPresenter:
         """Presents `canvas` cleanly using GL shaders (if active) or crisp nearest-neighbor SW scale."""
         self.draw_calls = 1
         if self.backend == "opengl" and self._ctx is not None and self._tex is not None and self._prog is not None:
-            raw = pygame.image.tobytes(canvas, "RGBA")
-            self._tex.write(raw)
-            self._ctx.viewport = (offset_x, offset_y, dest_w, dest_h)
-            self._ctx.clear(0.04, 0.05, 0.06)
-            self._tex.use(0)
-            p = self._prog
-            p["u_tex"] = 0
-            p["u_res"] = (float(self.virtual_w), float(self.virtual_h))
-            p["u_subpixel"] = subpixel
-            p["u_time"] = time_s
-            p["u_chroma"] = chroma if self.settings.chromatic_hit else 0.0
-            p["u_heat"] = heat if self.settings.heat_shimmer else 0.0
-            p["u_water"] = water if self.settings.water_distortion else 0.0
-            p["u_bloom"] = 1.0 if self.settings.bloom else 0.0
-            p["u_vignette"] = 1.0 if self.settings.vignette else 0.0
-            p["u_grain"] = 1.0 if self.settings.film_grain else 0.0
-            p["u_crt"] = 1.0 if self.settings.crt_scanlines else 0.0
-            p["u_grade"] = grade if self.settings.color_grade else (1.0, 1.0, 1.0)
-            self._vao.render(moderngl.TRIANGLE_STRIP)
-            pygame.display.flip()
-            return
+            try:
+                raw = pygame.image.tobytes(canvas, "RGBA")
+                self._tex.write(raw)
+                # Ensure default framebuffer is bound and viewport matches live OS window coords
+                self._ctx.screen.use()
+                win_w, win_h = pygame.display.get_window_size()
+                self._ctx.viewport = (0, 0, max(1, win_w), max(1, win_h))
+                self._ctx.clear(0.04, 0.05, 0.06)
+                # OpenGL viewport origin is bottom-left -> flip Y offset for top-down letterboxing!
+                gl_y = max(0, win_h - (offset_y + dest_h))
+                self._ctx.viewport = (offset_x, gl_y, max(1, dest_w), max(1, dest_h))
+                self._tex.use(0)
+                p = self._prog
+                p["u_tex"] = 0
+                p["u_res"] = (float(self.virtual_w), float(self.virtual_h))
+                p["u_subpixel"] = subpixel
+                p["u_time"] = time_s
+                p["u_chroma"] = chroma if self.settings.chromatic_hit else 0.0
+                p["u_heat"] = heat if self.settings.heat_shimmer else 0.0
+                p["u_water"] = water if self.settings.water_distortion else 0.0
+                p["u_bloom"] = 1.0 if self.settings.bloom else 0.0
+                p["u_vignette"] = 1.0 if self.settings.vignette else 0.0
+                p["u_grain"] = 1.0 if self.settings.film_grain else 0.0
+                p["u_crt"] = 1.0 if self.settings.crt_scanlines else 0.0
+                p["u_grade"] = grade if self.settings.color_grade else (1.0, 1.0, 1.0)
+                self._vao.render(moderngl.TRIANGLE_STRIP)
+                pygame.display.flip()
+                return
+            except Exception:
+                # Never leave the player staring at a blank window if the GL context is lost
+                self.backend = "software"
 
         # Graceful nearest-neighbor CPU fallback (+ optional software CRT scanlines & hit tint!)
         screen.fill((10, 12, 16))
