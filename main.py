@@ -234,6 +234,7 @@ class DeadSectorGame:
         self.mines: list[ProximityMine] = []
         self.decoys: list[DecoyBeacon] = []
         self.banish_mode: bool = False
+        self.boss_rush: bool = False
         self.weapon_wheel_open: bool = False
         self.weapon_wheel_hover: int = -1
         self._run_ended_emitted: bool = False
@@ -465,6 +466,7 @@ class DeadSectorGame:
         self.mines.clear()
         self.decoys.clear()
         self.banish_mode = False
+        self.boss_rush = False
         self.weapon_wheel_open = False
         self.weapon_wheel_hover = -1
         self._run_ended_emitted = False
@@ -689,12 +691,28 @@ class DeadSectorGame:
                 self.player.grenades = min(self.player.max_grenades, self.player.grenades + 2)
             self._sync_player_from_perks(old_hp_b, old_arm)
 
+    def start_boss_rush(self) -> None:
+        """Boss Rush mode: fight all 8 sector bosses back-to-back with a stocked radial wheel!"""
+        self.daily_mode = False
+        self.start_new_run()
+        self.boss_rush = True
+        self.wave_num = 3
+        self.player.max_hp += 4
+        self.player.hp = self.player.max_hp
+        self.player.grenades = self.player.max_grenades
+        for w in EXTRA_WEAPONS[:3]:  # SMG, Revolver, Double Barrel stocked in radial wheel!
+            self.player.equip_weapon(w, keep_active=True)
+        self._load_biome_for_wave(self.wave_num, reset_pos=True)
+        self._start_wave(self.wave_num)
+
     def _apply_upgrade(self, upg: UpgradeSpec | PerkSpec) -> None:
         self.audio.play("pickup", 0.9)
         self._apply_perk_choice(upg)
         self.banish_mode = False
 
-        next_wave = self.wave_num + 1
+        next_wave = self.wave_num + (3 if self.boss_rush else 1)
+        if self.boss_rush:
+            self.player.hp = self.player.max_hp
         cur_biome = biome_for_wave(self.wave_num, self.start_biome_idx)
         nxt_biome = biome_for_wave(next_wave, self.start_biome_idx)
         if nxt_biome.id != cur_biome.id:
@@ -1357,7 +1375,11 @@ class DeadSectorGame:
                     elif ev.key == pygame.K_c:
                         self.selected_survivor_idx = (self.selected_survivor_idx + 1) % len(SURVIVORS)
                         self.audio.play("ui_hover", 0.7)
+                    elif ev.key == pygame.K_b:
+                        self.start_boss_rush()
+                        self.audio.play("boss_horn", 0.85)
                     elif ev.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        self.boss_rush = False
                         self.daily_mode = False
                         self.start_new_run()
                 elif self.state == STATE_OPTIONS:
@@ -3991,6 +4013,8 @@ class DeadSectorGame:
                 elif self.wave_banner_timer > 0:
                     w_prog = 1.0 - (self.wave_banner_timer / 1.9)
                     b_label = self.arena.biome.name if self.director.wave_identity == "STANDARD" else f"{self.arena.biome.name}  [{self.director.wave_identity}]"
+                    if self.boss_rush:
+                        b_label = f"{self.arena.biome.name}  [BOSS RUSH]"
                     draw_wave_start_banner(self.canvas, self.assets, self.wave_num, b_label, w_prog)
                 if self.show_debug:
                     draw_debug_overlay(
@@ -4402,7 +4426,20 @@ def main() -> None:
     game = DeadSectorGame(headless=False, force_software=force_sw, crt=enable_crt)
     if custom_seed is not None:
         game.custom_seed = custom_seed
-    game.run()
+    if "--boss-rush" in sys.argv:
+        game.start_boss_rush()
+    try:
+        game.run()
+    except Exception:
+        import traceback
+        log_path = Path(__file__).resolve().parent / "crash.log"
+        tb = traceback.format_exc()
+        try:
+            log_path.write_text(tb, encoding="utf-8")
+        except OSError:
+            pass
+        print(f"[DEAD SECTOR] Fatal error written to {log_path}:\n{tb}", file=sys.stderr)
+        raise
 
 
 if __name__ == "__main__":

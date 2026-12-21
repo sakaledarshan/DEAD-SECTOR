@@ -374,7 +374,8 @@ def draw_enemy_status_pips(surf: pygame.Surface, e, sx: int, sy: int, t: float) 
         return
     total_w = len(icons) * 7 - 2
     ox = sx - total_w // 2
-    oy = sy - (28 if getattr(e.spec, "boss", False) else 19) + int(math.sin(t * 7.0 + sx * 0.1) * 1.0)
+    y_lift = 28 if getattr(e.spec, "boss", False) else (24 if getattr(e.spec, "heavy", False) else 19)
+    oy = sy - y_lift + int(math.sin(t * 7.0 + sx * 0.1) * 1.0)
     for idx, (col, ch) in enumerate(icons):
         px = ox + idx * 7
         pygame.draw.rect(surf, OUTLINE, (px - 1, oy - 1, 7, 7))
@@ -466,6 +467,14 @@ def draw_title_screen(
         VIRTUAL_W // 2,
         248,
         (178, 188, 204),
+        align="center",
+    )
+    _draw_px_text(
+        surf,
+        "Q WEAPON WHEEL | B BOSS RUSH | H META HUB | O OPTIONS",
+        VIRTUAL_W // 2,
+        258,
+        COLOR_GOLD,
         align="center",
     )
     return card_rects, play_rect
