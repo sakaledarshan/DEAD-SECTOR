@@ -1187,12 +1187,37 @@ def main() -> None:
     scene = reset_scene()
     P = _init_palette()
 
-    # Check for --chars (re-render all characters, bosses & creatures with 3/4 view, 6f stride, glows & normals!)
+    # Check for --chars / --creatures
     chars_only = False
+    creatures_only = False
     if "--" in sys.argv:
         extra_args = sys.argv[sys.argv.index("--") + 1 :]
         if "--chars" in extra_args:
             chars_only = True
+        if "--creatures" in extra_args:
+            creatures_only = True
+
+    if creatures_only:
+        aim_camera(scene, ortho_scale=3.60, target_z=0.48, tilt_deg=38.0, yaw_deg=18.0)
+        render_strip(scene, "gator_strip", 48, 26, 4, lambda f: _build_gator(P, f % 2), emit_glow=True, emit_normal=True)
+        aim_camera(scene, ortho_scale=2.80, target_z=0.60, tilt_deg=36.0, yaw_deg=22.0)
+        render_strip(scene, "scorpion_strip", 38, 26, 4, lambda f: _build_scorpion(P, f % 2), emit_glow=True, emit_normal=True)
+        render_strip(scene, "wolf_strip", 36, 24, 4, lambda f: _build_wolf(P, f % 2), emit_normal=True)
+        aim_camera(scene, ortho_scale=2.70, target_z=0.52, tilt_deg=34.0, yaw_deg=24.0)
+        render_strip(scene, "street_dog_strip", 32, 24, 4, lambda f: _build_street_dog(P, f % 2), emit_normal=True)
+        aim_camera(scene, ortho_scale=2.05, target_z=0.30, tilt_deg=38.0, yaw_deg=20.0)
+        render_strip(scene, "lab_rat_strip", 20, 16, 4, lambda f: _build_rat(P, f % 2, mutant=True), emit_glow=True, emit_normal=True)
+        render_strip(scene, "sewer_rat_strip", 20, 16, 4, lambda f: _build_rat(P, f % 2, mutant=False), emit_normal=True)
+        aim_camera(scene, ortho_scale=2.95, target_z=0.32, tilt_deg=42.0, yaw_deg=18.0)
+        render_strip(scene, "moccasin_strip", 34, 18, 4, lambda f: _build_snake(P, f % 2, rattle=False), emit_normal=True)
+        aim_camera(scene, ortho_scale=2.85, target_z=0.28, tilt_deg=42.0, yaw_deg=18.0)
+        render_strip(scene, "rattlesnake_strip", 30, 22, 4, lambda f: _build_snake(P, f % 2, rattle=True), emit_glow=True, emit_normal=True)
+        aim_camera(scene, ortho_scale=2.45, target_z=0.46, tilt_deg=38.0, yaw_deg=22.0)
+        render_strip(scene, "cinder_beetle_strip", 28, 22, 4, lambda f: _build_cinder_beetle(P, f % 2), emit_glow=True, emit_normal=True)
+        aim_camera(scene, ortho_scale=3.05, target_z=0.28, tilt_deg=46.0, yaw_deg=18.0)
+        render_strip(scene, "frost_spider_strip", 30, 24, 4, lambda f: _build_frost_spider(P, f % 2), emit_glow=True, emit_normal=True)
+        print("[DEAD SECTOR] Finished exporting ALL 10 upgraded 3/4 creatures, glows & normal maps!")
+        return
 
     if only_set is not None:
         if "player" in only_set:

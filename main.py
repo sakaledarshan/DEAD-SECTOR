@@ -106,6 +106,8 @@ from hud import (
     draw_boss_intro_banner,
     draw_boss_title_card,
     draw_crosshair,
+    draw_enemy_status_pips,
+    draw_hurt_vignette,
     draw_fps_counter,
     draw_game_over,
     draw_hud,
@@ -3852,6 +3854,8 @@ class DeadSectorGame:
                 pygame.draw.line(pv, COLOR_CYAN, (sx + 10, sy - 11 - j2), (sx + 6, sy - 3 + j1), 1)
                 pygame.draw.circle(pv, (230, 254, 255), (sx + j1, sy - 13), 1)
 
+            # Diegetic status pips above afflicted enemies (burn/freeze/poison/shock/stun)
+            draw_enemy_status_pips(pv, e, sx, sy, self.time)
             # Status overlays: Enraged flame sparks / Armor-stripped cyan vulnerability arcs
             if e.enraged:
                 for fi in range(3):
@@ -4018,11 +4022,17 @@ class DeadSectorGame:
                     )
                 if self.show_debug and not self.headless:
                     draw_fps_counter(self.canvas, self.clock.get_fps(), self.presenter.backend)
+                draw_hurt_vignette(self.canvas, self.player.hurt_flash)
+                r_prog = 0.0
+                if self.player.reloading:
+                    dur = max(0.05, self.player.weapon.reload_time)
+                    r_prog = 1.0 - max(0.0, min(1.0, self.player.reload_timer / dur))
                 draw_crosshair(
                     self.canvas,
                     int(self.mouse_virt[0]), int(self.mouse_virt[1]),
                     reloading=self.player.reloading,
                     in_water=self.player.in_water,
+                    reload_prog=r_prog,
                 )
             elif self.state == STATE_WAVE_CLEAR:
                 hover = -1

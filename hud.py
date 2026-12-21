@@ -301,7 +301,14 @@ def draw_hud(
     _draw_px_text(surf, f"[{player.weapon_idx + 1}] {w_lbl}{dep_txt}", min(icon_x - 5, gx - 4), 16, COLOR_CYAN if ev_info else COLOR_GRAY, align="right")
 
 
-def draw_crosshair(surf: pygame.Surface, x: int, y: int, reloading: bool = False, in_water: bool = False) -> None:
+def draw_crosshair(
+    surf: pygame.Surface,
+    x: int,
+    y: int,
+    reloading: bool = False,
+    in_water: bool = False,
+    reload_prog: float = 0.0,
+) -> None:
     if in_water:
         # Dim water-locked crosshair with small diagonal slash so player knows weapons can't fire
         pygame.draw.circle(surf, OUTLINE, (x, y), 6, 2)
@@ -309,6 +316,21 @@ def draw_crosshair(surf: pygame.Surface, x: int, y: int, reloading: bool = False
         pygame.draw.line(surf, OUTLINE, (x - 4, y + 4), (x + 4, y - 4), 3)
         pygame.draw.line(surf, (218, 92, 82), (x - 4, y + 4), (x + 4, y - 4), 1)
         return
+    if reloading:
+        # Diegetic radial reload progress arc right around the crosshair (12 o'clock clockwise!)
+        r = 9
+        pygame.draw.circle(surf, (18, 22, 30), (x, y), r, 1)
+        prog = max(0.0, min(1.0, reload_prog))
+        end_ang = math.pi * 0.5 - prog * math.tau
+        if prog > 0.02:
+            pts = []
+            steps = max(3, int(prog * 20))
+            for k in range(steps + 1):
+                a = -math.pi * 0.5 + (prog * math.tau) * (k / steps)
+                pts.append((x + int(round(math.cos(a) * r)), y + int(round(math.sin(a) * r))))
+            pygame.draw.lines(surf, COLOR_YELLOW, False, pts, 2)
+            tip_x, tip_y = pts[-1]
+            pygame.draw.rect(surf, COLOR_WHITE, (tip_x - 1, tip_y - 1, 2, 2))
     col = COLOR_YELLOW if reloading else (255, 244, 192)
     # Dark outline cross
     for dx, dy in ((-5, 0), (-4, 0), (-3, 0), (3, 0), (4, 0), (5, 0), (0, -5), (0, -4), (0, -3), (0, 3), (0, 4), (0, 5)):
@@ -318,6 +340,46 @@ def draw_crosshair(surf: pygame.Surface, x: int, y: int, reloading: bool = False
     pygame.draw.line(surf, col, (x, y - 5), (x, y - 2), 1)
     pygame.draw.line(surf, col, (x, y + 2), (x, y + 5), 1)
     pygame.draw.rect(surf, COLOR_RED_BRIGHT if not reloading else COLOR_YELLOW, (x, y, 1, 1))
+
+
+def draw_hurt_vignette(surf: pygame.Surface, hurt_t: float) -> None:
+    """Subtle red edge pulse when player takes damage so low-HP hits read instantly."""
+    if hurt_t <= 0.01:
+        return
+    a = min(115, int(hurt_t * 320))
+    w, h = surf.get_size()
+    edge = pygame.Surface((w, h), pygame.SRCALPHA)
+    thick = 14
+    pygame.draw.rect(edge, (220, 28, 28, a), (0, 0, w, thick))
+    pygame.draw.rect(edge, (220, 28, 28, a), (0, h - thick, w, thick))
+    pygame.draw.rect(edge, (220, 28, 28, a), (0, 0, thick, h))
+    pygame.draw.rect(edge, (220, 28, 28, a), (w - thick, 0, thick, h))
+    surf.blit(edge, (0, 0))
+
+
+def draw_enemy_status_pips(surf: pygame.Surface, e, sx: int, sy: int, t: float) -> None:
+    """Crisp 5x5 diegetic status badges above afflicted enemies (burn/freeze/poison/shock/stun)."""
+    icons: list[tuple[tuple[int, int, int], str]] = []
+    if e.burn_timer > 0:
+        icons.append(((255, 132, 34), "F"))
+    if e.freeze_timer > 0:
+        icons.append(((96, 224, 255), "*"))
+    if e.poison_timer > 0:
+        icons.append(((118, 238, 74), "P"))
+    if e.shock_timer > 0:
+        icons.append(((132, 248, 255), "Z"))
+    if getattr(e, "stun_timer", 0.0) > 0:
+        icons.append(((255, 222, 72), "!"))
+    if not icons:
+        return
+    total_w = len(icons) * 7 - 2
+    ox = sx - total_w // 2
+    oy = sy - (28 if getattr(e.spec, "boss", False) else 19) + int(math.sin(t * 7.0 + sx * 0.1) * 1.0)
+    for idx, (col, ch) in enumerate(icons):
+        px = ox + idx * 7
+        pygame.draw.rect(surf, OUTLINE, (px - 1, oy - 1, 7, 7))
+        pygame.draw.rect(surf, (20, 24, 34), (px, oy, 5, 5))
+        _draw_px_text(surf, ch, px + 2, oy, col, align="center", shadow=False)
 
 
 def draw_title_screen(
