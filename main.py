@@ -15,7 +15,8 @@ from animation_system import AnimationLibrary
 from camera import Camera
 from colorblind import apply_colorblind_filter
 from combat import apply_enemy_separation_fast
-from gpu_presenter import GPUPresenter
+from gpu_presenter import GPUPresenter, HAS_MODERNGL
+from lighting_normals import BIOME_COLOR_GRADES, find_dominant_light, shade_sprite_with_normal
 from data_tables import (
     DIFFICULTIES,
     EXTRA_WEAPONS,
@@ -186,7 +187,15 @@ class DeadSectorGame:
             max_w = info.current_w - 40 if info.current_w > 480 else WINDOW_W
             max_h = info.current_h - 80 if info.current_h > 270 else WINDOW_H
             self.window_size = (min(WINDOW_W, max_w), min(WINDOW_H, max_h))
-            self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
+            self._use_gl_window = (not force_software) and HAS_MODERNGL
+            if self._use_gl_window:
+                try:
+                    self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE | pygame.OPENGL | pygame.DOUBLEBUF)
+                except Exception:
+                    self._use_gl_window = False
+                    self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
+            else:
+                self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
 
         # Crisp nearest-neighbor virtual canvas & dedicated lighting surface
         self.canvas = pygame.Surface((VIRTUAL_W, VIRTUAL_H))
@@ -202,6 +211,9 @@ class DeadSectorGame:
         self.camera = Camera(WORLD_W, WORLD_H)
         self.lighting = LightingRenderer(VIRTUAL_W, PLAY_H)
         self.presenter = GPUPresenter(VIRTUAL_W, VIRTUAL_H, use_gpu=(not headless and not force_software))
+        if not headless and getattr(self, "_use_gl_window", False) and self.presenter.backend != "opengl":
+            self._use_gl_window = False
+            self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
         self.presenter.settings.crt_scanlines = crt
         self.anim_lib = AnimationLibrary("data/animations.json")
         self.chroma_pulse: float = 0.0
@@ -295,6 +307,7 @@ class DeadSectorGame:
         self.ambient_spawn_timer = 0.0
         self.blast_flashes: list[tuple[float, float, float]] = []
         self._enemy_glow_blits: list[tuple[pygame.Surface, int, int]] = []
+        self._norm_lights: list[tuple[float, float, float, tuple[int, int, int]]] = []
         # Biome signature interactive mechanics state
         self.temp_lavas: list[TempLavaPuddle] = []
         self.slag_warnings: list[SlagWarning] = []
@@ -381,10 +394,11 @@ class DeadSectorGame:
         if self.headless:
             return
         self.fullscreen = not self.fullscreen
+        gl_flag = (pygame.OPENGL | pygame.DOUBLEBUF) if getattr(self, "_use_gl_window", False) else 0
         if self.fullscreen:
-            self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN | gl_flag)
         else:
-            self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE)
+            self.screen = pygame.display.set_mode(self.window_size, pygame.RESIZABLE | gl_flag)
         self._update_letterbox()
 
     # ------------------------------------------------------------------
@@ -3285,6 +3299,27 @@ class DeadSectorGame:
 
         drawables.sort(key=lambda item: item[0])
         self._enemy_glow_blits.clear()
+        self._norm_lights.clear()
+        _gl_map = {
+            "orange_lg": (110.0, (255, 162, 64)),
+            "orange_md": (82.0, (255, 148, 48)),
+            "cyan_lg": (105.0, (82, 232, 248)),
+            "acid_sm": (64.0, (132, 248, 52)),
+            "lava_md": (96.0, (255, 108, 28)),
+            "amber_md": (86.0, (255, 192, 82)),
+            "bulb_sm": (56.0, (255, 206, 108)),
+        }
+        for ls in self.arena.lights:
+            rad, col = _gl_map.get(ls.glow_key, (72.0, (255, 210, 140)))
+            self._norm_lights.append((ls.x, ls.y, rad, col))
+        if self.muzzle_world_light > 0.01:
+            self._norm_lights.append((
+                self.player.x + math.cos(self.player.aim_angle) * 14.0,
+                self.player.y + math.sin(self.player.aim_angle) * 14.0,
+                118.0, (255, 212, 112),
+            ))
+        for bx, by, _bt in self.blast_flashes:
+            self._norm_lights.append((bx, by, 138.0, (255, 184, 78)))
 
         for _, (tag, obj) in drawables:
             if tag == "prop":
@@ -3571,6 +3606,7 @@ class DeadSectorGame:
         if p.water_depth < 0.65:
             pv.blit(self.assets.shadows["med"], (sx - 9, sy + 4))
 
+        norm_spr = None
         if p.dash_timer > 0 and self.assets.player_roll is not None:
             spr = self.assets.player_roll
             sw = max(4, int(round(spr.get_width() * 1.22)))
@@ -3579,10 +3615,15 @@ class DeadSectorGame:
         else:
             use_back = bool(self.assets.player_back_frames) and math.sin(p.aim_angle) < -0.35
             frames = self.assets.player_back_frames if use_back else self.assets.player_frames
+            nframes = self.assets.player_back_normals if use_back else self.assets.player_normals
             frame_idx = int(p.anim_time) % len(frames)
             spr = frames[frame_idx]
+            norm_spr = nframes[frame_idx % len(nframes)] if nframes else None
         if p.facing_left:
             spr = pygame.transform.flip(spr, True, False)
+        if p.dash_timer <= 0 and p.hurt_flash <= 0 and norm_spr is not None:
+            li = find_dominant_light(p.x, p.y, self._norm_lights)
+            spr = shade_sprite_with_normal(spr, norm_spr, p.facing_left, li, strength=0.46)
         if p.hurt_flash > 0:
             spr = spr.copy()
             spr.fill((255, 110, 110), special_flags=pygame.BLEND_RGB_ADD)
@@ -3774,6 +3815,11 @@ class DeadSectorGame:
         else:
             if e.facing_left:
                 spr = pygame.transform.flip(spr, True, False)
+            if e.hit_flash <= 0 and not (e.kind in ("welder", "miner", "riot_cop") and not e.masked):
+                nlist = self.assets.enemy_normals.get(e.kind)
+                if nlist:
+                    li = find_dominant_light(e.x, e.y, self._norm_lights)
+                    spr = shade_sprite_with_normal(spr, nlist[frame_idx % len(nlist)], e.facing_left, li, strength=0.52)
             glist = self.assets.enemy_glows.get(e.kind)
             gspr = None
             if glist and e.hit_flash <= 0 and not (e.kind in ("welder", "miner", "riot_cop") and not e.masked):
@@ -4021,6 +4067,7 @@ class DeadSectorGame:
             chroma=self.chroma_pulse,
             heat=heat_amt,
             water=water_amt,
+            grade=BIOME_COLOR_GRADES.get(self.arena.biome.id, (1.0, 1.0, 1.0)),
         )
 
     # ------------------------------------------------------------------
