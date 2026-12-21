@@ -28,7 +28,16 @@ def _soft_clip(val: float, drive: float = 2.0) -> float:
 def _make_sound(samples: list[float], drive: float = 1.0) -> pygame.mixer.Sound:
     if drive > 1.01:
         samples = [_soft_clip(s, drive) for s in samples]
-    buf = array.array("h", (_clamp16(s * 32767.0) for s in samples))
+    init_info = pygame.mixer.get_init()
+    ch = init_info[2] if init_info else 1
+    if ch == 2:
+        buf = array.array("h")
+        for s in samples:
+            v = _clamp16(s * 32767.0)
+            buf.append(v)
+            buf.append(v)
+    else:
+        buf = array.array("h", (_clamp16(s * 32767.0) for s in samples))
     return pygame.mixer.Sound(buffer=buf)
 
 
@@ -821,8 +830,61 @@ def _synth_door_slide() -> pygame.mixer.Sound:
     return _make_sound(out)
 
 
+# Per-biome chord/tempo specs: (bpm, root_hz, scale_semitones, bass_pattern, grit)
+_BIOME_MUSIC_SPECS: dict[str, tuple[float, float, tuple[int, ...], tuple[int, ...], float]] = {
+    "calm":     (78.0,  55.0, (0, 3, 7, 10), (0, 0, -1, 0, 3, -1, 0, 7), 0.10),
+    "city":     (112.0, 55.0, (0, 3, 7, 10), (0, 0, 3, 0, 5, 3, 7, 5), 0.30),
+    "biolab":   (118.0, 58.3, (0, 1, 6, 10), (0, -1, 0, 6, 0, -1, 1, 6), 0.36),
+    "bayou":    (96.0,  49.0, (0, 3, 5, 7),  (0, 0, -1, 5, 0, 3, -1, 7), 0.22),
+    "smeltery": (124.0, 51.9, (0, 3, 6, 10), (0, 0, 0, 3, 6, 0, 5, 3), 0.55),
+    "frost":    (104.0, 65.4, (0, 2, 3, 7),  (0, -1, 7, 3, 0, -1, 2, 7), 0.16),
+    "carnival": (126.0, 61.7, (0, 3, 6, 9),  (0, 3, 6, 3, 0, 6, 9, 6), 0.32),
+    "canyon":   (108.0, 61.7, (0, 3, 7, 12), (0, 0, 7, 0, 5, 5, 3, 7), 0.28),
+    "subway":   (122.0, 55.0, (0, 2, 5, 10), (0, 0, 10, 0, 5, 0, 2, 5), 0.42),
+    "boss":     (140.0, 49.0, (0, 1, 3, 7),  (0, 0, 1, 0, 7, 0, 3, 1), 0.65),
+}
+
+
+def _synth_music_loop(track_id: str) -> pygame.mixer.Sound:
+    """Compact 2-bar procedural 16-bit synth bass + arp loop tailored to each biome & boss."""
+    bpm, root, scale, pat, grit = _BIOME_MUSIC_SPECS.get(track_id, _BIOME_MUSIC_SPECS["city"])
+    step_s = 60.0 / bpm / 2.0  # eighth-note step
+    total_steps = len(pat)
+    dur = step_s * total_steps
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(hash(track_id) & 0xFFFF)
+    out = [0.0] * n
+    is_boss = track_id == "boss"
+    is_calm = track_id == "calm"
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        step = min(total_steps - 1, int(t / step_s))
+        lt = t - step * step_s
+        semi = pat[step]
+        bass = 0.0
+        if semi >= 0:
+            freq = root * (2.0 ** (semi / 12.0))
+            env = math.exp(-lt * (7.5 if not is_calm else 3.2))
+            sq = 1.0 if math.sin(2.0 * math.pi * freq * t) >= 0.0 else -1.0
+            bass = (math.sin(2.0 * math.pi * freq * t) * 0.72 + sq * grit * 0.35) * env * (0.42 if is_boss else 0.32)
+        # Subtle high arp twinkle
+        arp_semi = scale[(step + (1 if is_boss else 0)) % len(scale)]
+        afreq = root * (4.0 if not is_calm else 3.0) * (2.0 ** (arp_semi / 12.0))
+        aenv = math.exp(-lt * (14.0 if is_boss else 9.5))
+        arp = math.sin(2.0 * math.pi * afreq * t) * aenv * (0.14 if is_boss else 0.09)
+        # Soft kick/hat pulse on combat & boss loops
+        perc = 0.0
+        if not is_calm:
+            if step % 2 == 0 and lt < 0.09:
+                perc += math.sin(2.0 * math.pi * (120.0 - 900.0 * lt) * lt) * math.exp(-lt * 28.0) * (0.34 if is_boss else 0.22)
+            elif step % 2 == 1 and lt < 0.035:
+                perc += (rng.random() * 2.0 - 1.0) * math.exp(-lt * 75.0) * (0.11 if is_boss else 0.06)
+        out[i] = max(-1.0, min(1.0, (bass + arp + perc) * 0.78))
+    return _make_sound(out, drive=1.25 if is_boss else 1.08)
+
+
 class AudioBank:
-    """Gracefully manages procedural sound effects even if no audio device exists."""
+    """Gracefully manages procedural stereo SFX & adaptive biome music even without an audio device."""
 
     def __init__(self) -> None:
         self.enabled = False
@@ -831,12 +893,19 @@ class AudioBank:
         self.sfx_volume: float = 0.90
         self.music_volume: float = 0.55
         self.sounds: dict[str, pygame.mixer.Sound | list[pygame.mixer.Sound]] = {}
+        self.music_tracks: dict[str, pygame.mixer.Sound] = {}
         self.music_channel: pygame.mixer.Channel | None = None
+        self.music_xfade_channel: pygame.mixer.Channel | None = None
+        self._active_track: str = ""
+        self._next_track: str = ""
+        self._xfade: float = 1.0
+        self._music_duck: float = 1.0
         self._rng = random.Random(42)
         try:
             if not pygame.mixer.get_init():
-                pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=1, buffer=512)
+                pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=2, buffer=512)
             pygame.mixer.set_num_channels(16)
+            pygame.mixer.set_reserved(2)  # Reserve ch 0 & 1 for adaptive music crossfades!
             self.sounds = {
                 "pistol": _make_variants(_synth_pistol, 3),
                 "shotgun": _make_variants(_synth_shotgun, 3),
@@ -895,6 +964,7 @@ class AudioBank:
                 "heartbeat": _synth_ui_cue("heartbeat"),
                 "pulse": _synth_pulse_loop(),
             }
+            self.music_tracks = {tid: _synth_music_loop(tid) for tid in _BIOME_MUSIC_SPECS}
             self.enabled = True
         except Exception:
             self.enabled = False
@@ -907,41 +977,100 @@ class AudioBank:
             return
         snd = self._rng.choice(entry) if isinstance(entry, list) else entry
         try:
-            eff = volume * self.master_volume * self.sfx_volume
-            snd.set_volume(max(0.0, min(1.0, eff)))
-            snd.play()
+            eff = max(0.0, min(1.0, volume * self.master_volume * self.sfx_volume))
+            ch = pygame.mixer.find_channel(True)
+            if ch is not None:
+                ch.set_volume(eff, eff)
+                ch.play(snd)
+            else:
+                snd.set_volume(eff)
+                snd.play()
+        except Exception:
+            pass
+
+    def play_at(self, name: str, world_x: float, cam_x: float, view_w: float = 480.0, volume: float = 1.0) -> None:
+        """Plays SFX with true stereo left/right panning and distance attenuation."""
+        if not self.enabled or self.muted:
+            return
+        entry = self.sounds.get(name)
+        if entry is None:
+            return
+        snd = self._rng.choice(entry) if isinstance(entry, list) else entry
+        try:
+            rel = (world_x - (cam_x + view_w * 0.5)) / max(1.0, view_w * 0.55)
+            pan = max(-1.0, min(1.0, rel))
+            dist_att = max(0.28, 1.0 - max(0.0, abs(rel) - 0.65) * 0.65)
+            eff = max(0.0, min(1.0, volume * dist_att * self.master_volume * self.sfx_volume))
+            # Constant-power stereo pan curve
+            angle = (pan + 1.0) * (math.pi * 0.25)
+            lv = eff * math.cos(angle) * 1.15
+            rv = eff * math.sin(angle) * 1.15
+            ch = pygame.mixer.find_channel(True)
+            if ch is not None:
+                ch.set_volume(min(1.0, lv), min(1.0, rv))
+                ch.play(snd)
+            else:
+                snd.set_volume(eff)
+                snd.play()
+        except Exception:
+            pass
+
+    def update_music(self, biome_id: str, *, is_boss: bool = False, is_calm: bool = False, dt: float = 0.016) -> None:
+        """Smoothly crossfades adaptive music between calm, biome combat, and boss intensity."""
+        if not self.enabled or self.muted or not self.music_tracks:
+            return
+        target = "boss" if is_boss else ("calm" if is_calm else (biome_id if biome_id in self.music_tracks else "city"))
+        try:
+            if self.music_channel is None:
+                self.music_channel = pygame.mixer.Channel(0)
+            if self.music_xfade_channel is None:
+                self.music_xfade_channel = pygame.mixer.Channel(1)
+            base_v = 0.34 * self.master_volume * self.music_volume * self._music_duck
+            if target != self._active_track:
+                if not self._active_track:
+                    self._active_track = target
+                    self.music_channel.play(self.music_tracks[target], loops=-1)
+                    self.music_channel.set_volume(base_v, base_v)
+                    self._xfade = 1.0
+                else:
+                    # Swap channels cleanly and begin crossfade
+                    self.music_channel, self.music_xfade_channel = self.music_xfade_channel, self.music_channel
+                    self._active_track = target
+                    self.music_channel.play(self.music_tracks[target], loops=-1)
+                    self._xfade = 0.0
+            if self._xfade < 1.0:
+                self._xfade = min(1.0, self._xfade + dt * 1.15)
+                self.music_channel.set_volume(base_v * self._xfade, base_v * self._xfade)
+                self.music_xfade_channel.set_volume(base_v * (1.0 - self._xfade), base_v * (1.0 - self._xfade))
+                if self._xfade >= 1.0:
+                    self.music_xfade_channel.stop()
+            else:
+                self.music_channel.set_volume(base_v, base_v)
         except Exception:
             pass
 
     def start_ambient(self) -> None:
         if not self.enabled or self.muted:
             return
-        snd = self.sounds.get("pulse")
-        if snd is None:
-            return
-        try:
-            if self.music_channel is None:
-                self.music_channel = pygame.mixer.Channel(0)
-            if not self.music_channel.get_busy():
-                snd.set_volume(max(0.0, min(1.0, 0.32 * self.master_volume * self.music_volume)))
-                self.music_channel.play(snd, loops=-1)
-        except Exception:
-            pass
+        self.update_music(self._active_track or "calm", is_calm=True, dt=0.0)
 
     def stop_ambient(self) -> None:
-        if self.music_channel is not None:
-            try:
-                self.music_channel.stop()
-            except Exception:
-                pass
+        for ch in (self.music_channel, self.music_xfade_channel):
+            if ch is not None:
+                try:
+                    ch.stop()
+                except Exception:
+                    pass
+        self._active_track = ""
 
     def set_ambient_volume(self, volume: float) -> None:
-        """Smoothly adjusts ambient pulse volume (used to duck music during boss intros)."""
+        """Smoothly adjusts ambient music ducking factor (used during boss intros)."""
+        self._music_duck = max(0.0, min(1.0, volume / 0.34 if volume > 0 else 0.0))
         if not self.enabled or self.muted or self.music_channel is None:
             return
         try:
-            eff = volume * self.master_volume * self.music_volume
-            self.music_channel.set_volume(max(0.0, min(1.0, eff)))
+            eff = max(0.0, min(1.0, volume * self.master_volume * self.music_volume))
+            self.music_channel.set_volume(eff, eff)
         except Exception:
             pass
 

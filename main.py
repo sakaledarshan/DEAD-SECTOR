@@ -1047,7 +1047,7 @@ class DeadSectorGame:
         m = self.perks.mods
         eff_radius = radius * m.blast_mult
         eff_damage = damage * m.blast_dmg_mult
-        self.audio.play("explosion", 0.95)
+        self.audio.play_at("explosion", x, self.cam_x, VIRTUAL_W, 0.95)
         if source == "barrel":
             self.bus.emit(EV_BARREL_EXPLODED, x=x, y=y)
         if self.state == STATE_PLAYING:
@@ -4086,6 +4086,9 @@ class DeadSectorGame:
                 self.chroma_pulse = max(0.0, self.chroma_pulse - raw_dt * 3.8)
             self.time += dt
             self._handle_events()
+            has_boss = any(not e.dead and e.spec.boss for e in self.enemies)
+            is_calm = self.state in (STATE_TITLE, STATE_WAVE_CLEAR, STATE_PAUSED, STATE_META_HUB, STATE_OPTIONS, STATE_VICTORY)
+            self.audio.update_music(self.arena.biome.id, is_boss=(self.state == STATE_PLAYING and has_boss), is_calm=is_calm, dt=raw_dt)
             if self.state == STATE_TITLE:
                 self._update_title(dt)
             elif self.state == STATE_BOSS_INTRO:
