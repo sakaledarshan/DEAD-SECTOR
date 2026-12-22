@@ -150,8 +150,8 @@ def _bp_biolab(arena: Arena, assets, rng: random.Random) -> None:
     arena.obstacles.append(_r(0, 0, 960, 76))
     arena.obstacles.append(_r(0, 514, 960, 30))
     recs = [
-        # Central 4-pod containment tank landmark (exact match to b_a.py s.block(412, 188, 180, 84, 14))
-        ("containment_tank", _r(411, 187, 182, 100)),
+        # Central 4-pod containment tank landmark (dead-center in room x=202..700 & corridor y=236..314)
+        ("containment_tank", _r(360, 225, 182, 100)),
         # West server rack banks (aligned 3x2 grid clear of horizontal hazard corridor)
         ("server_bank_top", _r(5, 91, 80, 136)),
         ("server_bank_bot", _r(5, 329, 80, 136)),
@@ -177,7 +177,7 @@ def _bp_biolab(arena: Arena, assets, rng: random.Random) -> None:
         arena.hazards.append(HazardZone(_r(px - rx, py - ry, rx * 2, ry * 2), "acid", 12.0, 0.85))
         arena.lights.append(LightSource(*_pt(px, py), "acid_sm", flicker=0.08, phase=rng.uniform(0, 6.2)))
 
-    arena.lights.append(LightSource(*_pt(480, 232), "cyan_lg", flicker=0.06, phase=0.0))
+    arena.lights.append(LightSource(*_pt(451, 275), "cyan_lg", flicker=0.06, phase=0.0))
     for bx, by in ((310, 270), (630, 270), (520, 420), (820, 260)):
         arena.barrels.append(ExplosiveBarrel(*_pt(bx, by)))
 
