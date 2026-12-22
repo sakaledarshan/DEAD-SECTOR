@@ -354,7 +354,7 @@ def _bp_canyon(arena: Arena, assets, rng: random.Random) -> None:
     recs = [
         ("mesa_right", _r(740, 78, 220, 150)),
         ("saloon", _r(160, 90, 150, 64)),
-        ("water_tower", _r(674, 210, 36, 40)),
+        ("water_tower", _r(664, 212, 52, 56)),
         ("wagon", _r(540, 380, 62, 34)),
         ("rock_1", _r(130, 340, 40, 20)),
         ("rock_2", _r(230, 300, 30, 16)),
