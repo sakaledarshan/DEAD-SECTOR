@@ -1534,6 +1534,15 @@ def build_arena(
 
             if with_variant:
                 apply_variant_cover(ar, assets, _add_prop, ExplosiveBarrel, biome.id, chosen_var, rng)
+        # Apply live LDtk entity edits / custom cover / hazards / secret stashes if present!
+        from ldtk_loader import apply_ldtk_overrides
+        apply_ldtk_overrides(
+            biome.id,
+            ar,
+            ExplosiveBarrel_cls=ExplosiveBarrel,
+            LightSource_cls=LightSource,
+            HazardZone_cls=HazardZone,
+        )
         return ar
 
     # Re-roll up to 20 seeds if validation ever catches a blocked spawn or pocket

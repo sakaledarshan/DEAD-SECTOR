@@ -596,6 +596,10 @@ class DeadSectorGame:
         self.cryo_beams.clear()
         self.boss_blackout = False
         self.pickups.clear()
+        # Spawn any LDtk-placed SecretStash loot crates (risk/reward flank-pocket finds!)
+        for stx, sty, st_loot in getattr(self.arena, "secret_stashes", ()):
+            if not any(ob.collidepoint(stx, sty) for ob in self.arena.obstacles):
+                self.pickups.append(Pickup(stx, sty, st_loot))
         self._seed_ambient(16)
         self.enemies.clear()
         self.texts.clear()
