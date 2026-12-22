@@ -162,8 +162,6 @@ def apply_ldtk_overrides(
             dps = 18.0 if hk in ("lava", "shock") else (12.0 if hk == "acid" else 0.0)
             slow = 0.62 if hk == "water" else (0.85 if hk == "acid" else 1.0)
             arena.hazards.append(HazardZone_cls(r, hk, dps, slow))
-            if hk == "water":
-                arena.water_zones.append(r)
             counts["hazards"] += 1
 
     # Store optional LDtk secret stash markers on arena for main.py to spawn loot crates!
