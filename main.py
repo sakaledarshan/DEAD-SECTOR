@@ -3149,8 +3149,8 @@ class DeadSectorGame:
                     self.enemies.append(sec_en)
                 self.enemy_projectiles.clear()
                 self.boss_intro_name = intro_spec.display_name
-                self.boss_intro_pos = intro_spec.anchor
-                self.boss_intro.start(intro_spec, en, sec_en, (self.player.x, self.player.y))
+                self.boss_intro.start(intro_spec, en, sec_en, (self.player.x, self.player.y), arena=self.arena)
+                self.boss_intro_pos = self.boss_intro._resolved_anchor
                 self.state = STATE_BOSS_INTRO
                 self.mouse_left_down = False
                 self.pending_shoot = False
@@ -4401,7 +4401,7 @@ class DeadSectorGame:
                 self.enemies = [be, sec]
             else:
                 self.enemies = [be]
-            self.boss_intro.start(spec, be, sec, (self.player.x, self.player.y))
+            self.boss_intro.start(spec, be, sec, (self.player.x, self.player.y), arena=self.arena)
             step = 1.0 / 60.0
             while self.boss_intro.t < snap_t and self.boss_intro.active:
                 self.fire_anim_t += step

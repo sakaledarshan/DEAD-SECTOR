@@ -275,8 +275,58 @@ class BossIntroController:
         self.train_stop_x: float = 304.0  # Rear tail-light bumper stops dead-center at local x=304!
         self._train_spr: pygame.Surface | None = None
         self._train_spr_loaded: bool = False
+        # Dynamic target resolved from the live arena (used by Specimen Zero's real vat breakout)
+        self._resolved_anchor: tuple[float, float] = (0.0, 0.0)
+        self._resolved_final_pos: tuple[float, float] = (0.0, 0.0)
+        self._vat_mode: str = "boss_arena"
+        self._vat_rect: pygame.Rect = pygame.Rect(0, 0, 0, 0)
+        self._pod_rect: pygame.Rect = pygame.Rect(0, 0, 0, 0)
+        self._adj_pod_rect: pygame.Rect | None = None
 
-    def start(self, spec: BossIntroSpec, boss_entity, secondary_entity=None, player_pos: tuple[float, float] = (196.0, 178.0)) -> None:
+    def _resolve_arena_targets(self, spec: BossIntroSpec, arena=None) -> None:
+        self._resolved_anchor = spec.anchor
+        self._resolved_final_pos = spec.final_pos
+        self._vat_mode = "boss_arena"
+        self._vat_rect = pygame.Rect(0, 0, 0, 0)
+        self._pod_rect = pygame.Rect(0, 0, 0, 0)
+        self._adj_pod_rect = None
+        if spec.boss_id != "boss_specimen_zero":
+            return
+
+        # Case A: Real Bio-Lab blueprint arena (bg_biolab.png) — central 4-pod containment vat
+        recs = getattr(arena, "placement_records", ()) if arena is not None else ()
+        tank_rec = next((r for r in recs if getattr(r, "prop_type", "") == "containment_tank"), None)
+        if tank_rec is not None:
+            self._vat_mode = "blueprint"
+            self._vat_rect = pygame.Rect(tank_rec.x, tank_rec.y, tank_rec.w, tank_rec.h)
+            cx = tank_rec.x + 1
+            cy = tank_rec.y + 1
+            # Pod 1 (second from left): closest pod to room center & clear open floor below
+            tx1 = cx + 14 + 1 * 42
+            tx2 = cx + 14 + 2 * 42
+            self._pod_rect = pygame.Rect(tx1, cy + 17, 32, 63)
+            self._adj_pod_rect = pygame.Rect(tx2, cy + 17, 32, 63)
+            pod_cx = float(self._pod_rect.centerx)
+            self._resolved_anchor = (pod_cx, float(cy + 62))
+            self._resolved_final_pos = (pod_cx, float(tank_rec.y + tank_rec.h + 29))
+            return
+
+        # Case B: Dedicated boss_arena.py chamber — top-right already-placed pedestal tank
+        self._vat_mode = "boss_arena"
+        self._vat_rect = pygame.Rect(344 + _BOX, 114 + _BOY, 26, 24)
+        self._pod_rect = pygame.Rect(348 + _BOX, 116 + _BOY, 18, 14)
+        self._adj_pod_rect = pygame.Rect(240 + _BOX, 116 + _BOY, 18, 14)
+        self._resolved_anchor = (304.0 + _BOX, 148.0 + _BOY)
+        self._resolved_final_pos = (float(self._vat_rect.centerx), float(self._vat_rect.bottom + 24))
+
+    def start(
+        self,
+        spec: BossIntroSpec,
+        boss_entity,
+        secondary_entity=None,
+        player_pos: tuple[float, float] = (196.0, 178.0),
+        arena=None,
+    ) -> None:
         self.active = True
         self.t = 0.0
         self.spec = spec
@@ -290,6 +340,7 @@ class BossIntroController:
         self.return_pos = player_pos
         self.sparks.clear()
         self.train_linger = (spec.boss_id == "boss_conductor")
+        self._resolve_arena_targets(spec, arena)
         # Position bosses at hidden/starting entry coordinates right away
         self._apply_boss_pose(boss_entity, secondary_entity)
 
@@ -314,7 +365,7 @@ class BossIntroController:
         self.hitstop = 0.0
         if self.boss_refs:
             primary = self.boss_refs[0]
-            primary.x, primary.y = self.spec.final_pos
+            primary.x, primary.y = self._resolved_final_pos
         if self.secondary_ref is not None and self.spec.secondary_final_pos is not None:
             self.secondary_ref.x, self.secondary_ref.y = self.spec.secondary_final_pos
         if game is not None:
@@ -376,7 +427,7 @@ class BossIntroController:
             return self.return_pos
         d = self.spec.duration
         px, py = self.return_pos
-        ax, ay = self.spec.anchor
+        ax, ay = self._resolved_anchor
         if self.t < 0.72:
             k = _ease_in_out_sine(self.t / 0.72)
             return px + (ax - px) * k, py + (ay - py) * k
@@ -393,6 +444,121 @@ class BossIntroController:
             lf = self.rng.uniform(life * 0.65, life)
             self.sparks.append([wx, wy, math.cos(ang) * spd, math.sin(ang) * spd, lf, lf, float(color[0]), float(color[1]), float(color[2])])
 
+    def _draw_broken_specimen_vat(self, dec: pygame.Surface) -> None:
+        """Bakes a persistent wrecked-pod design directly onto the existing Bio-Lab containment vat."""
+        pod = self._pod_rect
+        vat = self._vat_rect
+        if pod.w <= 0 or vat.w <= 0:
+            return
+        px, py, pw, ph = pod.x, pod.y, pod.w, pod.h
+
+        if self._vat_mode == "blueprint":
+            # 1. Dark drained chamber cavity replacing the bright green liquid inside Pod 1
+            pygame.draw.rect(dec, (10, 18, 19, 255), (px, py, pw, ph))
+            pygame.draw.rect(dec, (18, 30, 31, 255), (px + 2, py + 2, pw - 4, ph - 4))
+            # Interior shadow back wall, recessed steel riser pipe & empty floor grate
+            pygame.draw.rect(dec, (24, 38, 40, 255), (px + 6, py + 4, pw - 12, ph - 12))
+            pygame.draw.rect(dec, (34, 48, 52, 255), (px + 13, py + 3, 5, ph - 12))
+            pygame.draw.line(dec, (52, 72, 76, 255), (px + 14, py + 3), (px + 14, py + ph - 10), 1)
+            for gy in range(py + ph - 14, py + ph - 5, 3):
+                pygame.draw.line(dec, (40, 56, 58, 255), (px + 3, gy), (px + pw - 4, gy), 1)
+            # Subtle ambient green spill from neighboring intact Pods 0 & 2 catching inner side walls
+            pygame.draw.rect(dec, (38, 98, 62, 145), (px + 1, py + 6, 2, ph - 14))
+            pygame.draw.rect(dec, (38, 98, 62, 145), (px + pw - 3, py + 6, 2, ph - 14))
+            # Shallow residual toxic lime sludge pooling at the bottom sill inside the pod
+            pygame.draw.rect(dec, (36, 134, 52, 255), (px + 2, py + ph - 8, pw - 4, 6))
+            pygame.draw.line(dec, (124, 238, 86, 255), (px + 3, py + ph - 8), (px + pw - 4, py + ph - 8), 1)
+            pygame.draw.line(dec, (196, 255, 162, 220), (px + 7, py + ph - 7), (px + 16, py + ph - 7), 1)
+
+            # 2. Jagged broken glass teeth clinging to all four edges of the shattered window frame
+            top_teeth = [
+                [(px, py), (px + 11, py), (px + 8, py + 11), (px + 5, py + 6), (px + 2, py + 15), (px, py + 12)],
+                [(px + 14, py), (px + pw, py), (px + pw, py + 14), (px + pw - 5, py + 9), (px + pw - 9, py + 13), (px + pw - 13, py + 4)],
+            ]
+            side_teeth = [
+                [(px, py + 22), (px + 6, py + 26), (px + 2, py + 31), (px + 7, py + 37), (px, py + 42)],
+                [(px + pw, py + 19), (px + pw - 6, py + 24), (px + pw - 3, py + 32), (px + pw - 8, py + 38), (px + pw, py + 45)],
+            ]
+            bot_teeth = [
+                [(px, py + ph), (px, py + ph - 14), (px + 6, py + ph - 9), (px + 10, py + ph - 15), (px + 14, py + ph - 5), (px + 17, py + ph)],
+                [(px + 18, py + ph), (px + 22, py + ph - 10), (px + 26, py + ph - 6), (px + pw, py + ph - 16), (px + pw, py + ph)],
+            ]
+            for poly in top_teeth + side_teeth + bot_teeth:
+                pygame.draw.polygon(dec, (96, 178, 168, 235), poly)
+                pygame.draw.polygon(dec, (214, 255, 246, 255), poly, 1)
+            # Re-crisp dark outer frame seam so the pod stays structurally intact
+            pygame.draw.rect(dec, (*OUTLINE, 255), (px - 1, py - 1, pw + 2, ph + 2), 1)
+            # Slight bent/scuffed steel lip directly below the blown-out glass
+            lip_y = py + ph + 1
+            pygame.draw.rect(dec, (34, 42, 48, 255), (px + 3, lip_y, pw - 6, 4))
+            pygame.draw.line(dec, (18, 24, 28, 255), (px + 5, lip_y + 1), (px + pw - 6, lip_y + 3), 1)
+            pygame.draw.line(dec, (132, 164, 168, 210), (px + 4, lip_y), (px + 12, lip_y), 1)
+
+            # 3. Dripping green bio-ooze cascading down the front bevel across the hazard stripe onto the floor
+            for ox, drop_h, w_drip in ((4, 21, 3), (10, 29, 4), (17, 24, 3), (24, 18, 3)):
+                dx = px + ox
+                pygame.draw.rect(dec, (48, 148, 44, 235), (dx, py + ph - 1, w_drip, drop_h))
+                pygame.draw.rect(dec, (118, 236, 76, 240), (dx + 1, py + ph, max(1, w_drip - 2), max(4, drop_h - 3)))
+                pygame.draw.rect(dec, (192, 255, 148, 220), (dx + 1, py + ph + drop_h - 3, 1, 2))
+            # Multi-lobe acid spill pooling on open floor right in front of the broken pod
+            sx, sy = px + pw // 2, vat.bottom + 14
+            pygame.draw.ellipse(dec, (36, 98, 34, 195), (sx - 28, sy - 11, 56, 24))
+            pygame.draw.ellipse(dec, (68, 182, 48, 215), (sx - 22, sy - 8, 44, 18))
+            pygame.draw.ellipse(dec, (136, 244, 82, 210), (sx - 14, sy - 5, 28, 10))
+            pygame.draw.ellipse(dec, (198, 255, 152, 190), (sx - 8, sy - 3, 12, 4))
+            # Irregular side lobes so it reads organically (not a smooth oval)
+            pygame.draw.ellipse(dec, (62, 168, 46, 200), (sx + 16, sy - 3, 16, 10))
+            pygame.draw.ellipse(dec, (62, 168, 46, 200), (sx - 30, sy + 1, 14, 9))
+            pygame.draw.ellipse(dec, (118, 236, 76, 200), (sx + 28, sy + 7, 6, 4))
+
+            # 4. Scattered pale-cyan jagged glass shards resting on the lip, hazard stripe & floor tiles
+            shards = (
+                (px + 2, vat.bottom + 4, 5, 3), (px + 14, vat.bottom + 6, 6, 3),
+                (px + 25, vat.bottom + 3, 4, 4), (sx - 24, sy + 9, 5, 3),
+                (sx - 10, sy + 15, 6, 3), (sx + 6, sy + 14, 4, 3),
+                (sx + 20, sy + 11, 6, 4), (sx + 32, sy + 2, 4, 3),
+                (sx - 31, sy - 5, 4, 3), (sx + 1, sy - 2, 5, 2),
+                (sx - 14, vat.bottom + 10, 4, 3), (sx + 24, vat.bottom + 18, 3, 3),
+            )
+            for shx, shy, shw, shh in shards:
+                pts = [(shx, shy + shh), (shx + shw // 2, shy), (shx + shw, shy + shh - 1)]
+                pygame.draw.polygon(dec, (142, 224, 214, 240), pts)
+                pygame.draw.line(dec, (238, 255, 250, 255), pts[0], pts[1], 1)
+
+            # 5. Subtle hairline stress crack & small leak on adjacent Pod 2 (leaves Pods 0, 2, 3 intact & lit!)
+            if self._adj_pod_rect is not None:
+                ap = self._adj_pod_rect
+                c1 = (ap.x + 2, ap.y + 18)
+                c2 = (ap.x + 11, ap.y + 24)
+                c3 = (ap.x + 16, ap.y + 34)
+                c4 = (ap.x + 8, ap.y + 39)
+                pygame.draw.lines(dec, (230, 255, 248, 225), False, [c1, c2, c3], 1)
+                pygame.draw.line(dec, (230, 255, 248, 190), c2, c4, 1)
+                pygame.draw.rect(dec, (112, 232, 82, 195), (ap.x + 2, ap.bottom - 1, 2, 8))
+            return
+
+        # Dedicated boss_arena.py pedestal tank (scaled down cleanly to 18x14 glass window)
+        pygame.draw.rect(dec, (12, 20, 22, 255), (px, py, pw, ph))
+        pygame.draw.rect(dec, (24, 38, 40, 255), (px + 2, py + 2, pw - 4, ph - 4))
+        pygame.draw.rect(dec, (48, 152, 54, 255), (px + 2, py + ph - 4, pw - 4, 3))
+        # Jagged cyan-white broken glass teeth
+        pygame.draw.polygon(dec, (196, 250, 240, 255), [(px, py), (px + 6, py), (px + 3, py + 6), (px, py + 5)])
+        pygame.draw.polygon(dec, (196, 250, 240, 255), [(px + pw, py), (px + pw - 5, py), (px + pw - 2, py + 5), (px + pw, py + 7)])
+        pygame.draw.polygon(dec, (196, 250, 240, 255), [(px, py + ph), (px + 5, py + ph), (px + 2, py + ph - 5)])
+        pygame.draw.polygon(dec, (196, 250, 240, 255), [(px + pw, py + ph), (px + pw - 6, py + ph), (px + pw - 2, py + ph - 4)])
+        # Dripping ooze down front pedestal + irregular floor spill + shards
+        pygame.draw.rect(dec, (88, 214, 62, 235), (px + 4, py + ph, 3, 12))
+        pygame.draw.rect(dec, (124, 238, 76, 235), (px + 10, py + ph, 3, 15))
+        sx, sy = vat.centerx, vat.bottom + 8
+        pygame.draw.ellipse(dec, (42, 112, 38, 190), (sx - 18, sy - 7, 36, 16))
+        pygame.draw.ellipse(dec, (112, 232, 68, 215), (sx - 13, sy - 5, 26, 11))
+        pygame.draw.ellipse(dec, (186, 255, 138, 195), (sx - 7, sy - 3, 12, 5))
+        for shx, shy in ((sx - 15, sy + 6), (sx - 2, sy + 8), (sx + 11, sy + 5), (sx + 16, sy - 2)):
+            pygame.draw.polygon(dec, (188, 246, 238, 245), [(shx, shy + 3), (shx + 2, shy), (shx + 4, shy + 2)])
+        if self._adj_pod_rect is not None:
+            ap = self._adj_pod_rect
+            pygame.draw.line(dec, (226, 255, 246, 210), (ap.x + 2, ap.y + 3), (ap.x + 9, ap.y + 9), 1)
+
     def _bake_decal_once(self, game) -> None:
         if self.spec is None or "decal" in self.fired_events:
             return
@@ -407,9 +573,7 @@ class BossIntroController:
             for ox in range(278, 330, 8):
                 pygame.draw.line(dec, (108, 112, 118, 210), (ox + _BOX, 20 + _BOY), (ox + 4 + _BOX, 34 + _BOY), 2)
         elif bid == "boss_specimen_zero":
-            # Dripping green bio-splatter at shattered tank base
-            pygame.draw.ellipse(dec, (92, 214, 48, 155), (272 + _BOX, 128 + _BOY, 64, 32))
-            pygame.draw.ellipse(dec, (168, 255, 118, 125), (282 + _BOX, 134 + _BOY, 42, 16))
+            self._draw_broken_specimen_vat(dec)
         elif bid == "boss_bonejaw":
             # Cracked plank water-slick mark on north pier
             pygame.draw.ellipse(dec, (34, 52, 42, 165), (274 + _BOX, 72 + _BOY, 60, 34))
@@ -436,9 +600,12 @@ class BossIntroController:
             primary.x = fx
             primary.y = _BOY + 48.0 + (fy_l - 48.0) * p
         elif bid == "boss_specimen_zero":
+            fx_z, fy_z = self._resolved_final_pos
+            start_y = float(self._pod_rect.bottom + 4) if self._pod_rect.h > 0 else fy_z - 36.0
             p = _ease_out_cubic(max(0.0, (t - 1.60) / 0.45))
-            primary.x = fx
-            primary.y = _BOY + 114.0 + (fy_l - 114.0) * p
+            arc = math.sin(p * math.pi) * 10.0
+            primary.x = fx_z
+            primary.y = start_y + (fy_z - start_y) * p - arc
         elif bid == "boss_bonejaw":
             if t < 1.68:
                 primary.x, primary.y = fx, _BOY + 56.0
@@ -536,8 +703,11 @@ class BossIntroController:
             if spec.boss_id == "boss_wrecker":
                 self._spawn_burst(304, 46, 28, 128, (176, 172, 162), 0.65)
             elif spec.boss_id == "boss_specimen_zero":
-                self._spawn_burst(304, 126, 32, 142, (164, 248, 224), 0.65)
-                self._spawn_burst(304, 134, 18, 96, (124, 238, 56), 0.55)
+                bcx = (self._pod_rect.centerx - _BOX) if self._pod_rect.w > 0 else 304
+                bcy = (self._pod_rect.centery - _BOY) if self._pod_rect.h > 0 else 126
+                self._spawn_burst(bcx, bcy, 34, 148, (164, 248, 224), 0.65)
+                self._spawn_burst(bcx, bcy + 8, 22, 106, (124, 238, 56), 0.58)
+                self._spawn_burst(bcx, bcy + 10, 12, 82, (238, 255, 248), 0.42)
             elif spec.boss_id == "boss_bonejaw":
                 self._spawn_burst(304, 84, 30, 124, (196, 232, 224), 0.62, spread_up=True)
             elif spec.boss_id == "boss_forgemaster":
@@ -586,7 +756,7 @@ class BossIntroController:
         if self.t >= spec.duration:
             self._bake_decal_once(game)
             if primary is not None:
-                primary.x, primary.y = spec.final_pos
+                primary.x, primary.y = self._resolved_final_pos if spec.boss_id == "boss_specimen_zero" else spec.final_pos
             if self.secondary_ref is not None and spec.secondary_final_pos is not None:
                 self.secondary_ref.x, self.secondary_ref.y = spec.secondary_final_pos
             game.audio.set_ambient_volume(0.36)
@@ -624,23 +794,83 @@ class BossIntroController:
                     pygame.draw.line(surf, (24, 22, 26), (304 - cam_ox, 16 - cam_oy), (304 + (step % 3 - 1) * 14 - cam_ox, 16 + step * 4 - cam_oy), 2)
 
         elif bid == "boss_specimen_zero":
-            # Giant intact glass containment tank rising behind pedestal row
-            if t < 1.62:
-                tx, ty, tw, th = 276 - cam_ox, 84 - cam_oy, 56, 66
-                pygame.draw.rect(surf, (42, 62, 68), (tx - 4, ty + th - 10, tw + 8, 14))
-                pygame.draw.rect(surf, (48, 168, 86), (tx + 2, ty + 4, tw - 4, th - 12))
-                pygame.draw.rect(surf, (132, 246, 98), (tx + 8, ty + 8, tw - 16, th - 20))
-                if t >= 0.95:
-                    # Three awakening pustule eyes!
-                    for ox, oy in ((-10, 20), (0, 14), (10, 22)):
-                        pygame.draw.circle(surf, (255, 242, 118), (tx + tw // 2 + ox, ty + oy), 4)
-                        pygame.draw.circle(surf, (255, 92, 54), (tx + tw // 2 + ox, ty + oy), 2)
-                if t >= 1.15:
-                    pygame.draw.line(surf, (226, 255, 242), (tx + 12, ty + 14), (tx + 40, ty + 38), 2)
-                if t >= 1.40:
-                    pygame.draw.line(surf, (226, 255, 242), (tx + 42, ty + 12), (tx + 18, ty + 48), 2)
-                pygame.draw.rect(surf, (186, 244, 242), (tx, ty, tw, th - 8), 2)
-                pygame.draw.rect(surf, OUTLINE, (tx - 1, ty - 1, tw + 2, th - 6), 1)
+            # Animate awakening, pressure bubbles & cracking directly on the REAL placed vat pod!
+            if t < 1.62 and self._pod_rect.w > 0:
+                wx_off = cam_ox + _BOX
+                wy_off = cam_oy + _BOY
+                rx = self._pod_rect.x - wx_off
+                ry = self._pod_rect.y - wy_off
+                rw = self._pod_rect.w
+                rh = self._pod_rect.h
+                cx_p = rx + rw // 2
+                cy_p = ry + rh // 2
+
+                # Soft pulsing lime/cyan glow halo framing the pressurized pod
+                pulse = 0.5 + 0.5 * math.sin(t * (9.0 if t < 0.95 else 18.0))
+                pad = 9 if self._vat_mode == "blueprint" else 4
+                stroke = 4 if self._vat_mode == "blueprint" else 2
+                glow = pygame.Surface((rw + pad * 2, rh + pad * 2), pygame.SRCALPHA)
+                pygame.draw.rect(glow, (124, 248, 86, int(36 + 52 * pulse)), glow.get_rect(), stroke)
+                surf.blit(glow, (rx - pad, ry - pad))
+
+                # Red quarantine lock strobe above the breached pod on blueprint vat
+                if self._vat_mode == "blueprint":
+                    bar_y = self._vat_rect.y + 6 - wy_off
+                    bar_col = (255, 62, 54) if int(t * 10) % 2 == 0 else (255, 198, 72)
+                    pygame.draw.rect(surf, bar_col, (rx + 4, bar_y, rw - 8, 3))
+
+                # Frantic rising bubbles inside the existing green liquid
+                bub_count = 7 if self._vat_mode == "blueprint" else 4
+                for bi in range(bub_count):
+                    speed = 26.0 + bi * 7.0 + (22.0 if t > 0.95 else 0.0)
+                    bx = rx + 5 + ((bi * 9 + int(math.sin(t * 6 + bi) * 3)) % max(4, rw - 10))
+                    by = ry + rh - 5 - int((t * speed + bi * 11) % max(6, rh - 10))
+                    pygame.draw.rect(surf, (226, 255, 224), (bx, by, 2, 2))
+
+                # Dark shadowy mutant silhouette + three glowing eyes/pustules pressed against the glass
+                if t >= 0.85:
+                    if self._vat_mode == "blueprint":
+                        sil = pygame.Surface((rw - 4, rh - 10), pygame.SRCALPHA)
+                        sil.fill((0, 0, 0, 0))
+                        sa = int(min(185, (t - 0.85) * 260))
+                        # Hunched mutant shoulders, head crown & pressed fists against the glass
+                        pygame.draw.ellipse(sil, (16, 48, 28, sa), (1, 14, rw - 6, rh - 22))
+                        pygame.draw.circle(sil, (14, 42, 24, sa), ((rw - 4) // 2, 16), 9)
+                        pygame.draw.rect(sil, (18, 52, 30, sa), (2, 22, 6, 16))
+                        pygame.draw.rect(sil, (18, 52, 30, sa), (rw - 12, 20, 6, 18))
+                        surf.blit(sil, (rx + 2, ry + 5))
+                        eye_pts = ((-7, -4), (0, -9), (7, -3))
+                        er = 3
+                    else:
+                        eye_pts = ((-4, -1), (0, -3), (4, -1))
+                        er = 2
+                    jitter = 1 if (t > 1.25 and int(t * 28) % 2 == 0) else 0
+                    for ox, oy in eye_pts:
+                        pygame.draw.circle(surf, (255, 242, 118), (cx_p + ox + jitter, cy_p + oy), er)
+                        pygame.draw.circle(surf, (255, 86, 48), (cx_p + ox + jitter, cy_p + oy), max(1, er - 1))
+
+                # Progressive spiderweb glass cracks spreading directly across the real pod face
+                if t >= 1.05:
+                    if self._vat_mode == "blueprint":
+                        pygame.draw.lines(surf, (226, 255, 246), False, [(cx_p, cy_p), (rx + 4, ry + 14), (rx + 1, ry + 8)], 1)
+                        pygame.draw.lines(surf, (226, 255, 246), False, [(cx_p, cy_p), (rx + rw - 4, ry + 18), (rx + rw - 1, ry + 10)], 1)
+                    else:
+                        pygame.draw.line(surf, (226, 255, 246), (rx + 2, ry + 2), (rx + rw - 2, ry + rh - 2), 1)
+                if t >= 1.28:
+                    if self._vat_mode == "blueprint":
+                        pygame.draw.lines(surf, (238, 255, 250), False, [(cx_p, cy_p), (rx + 5, ry + rh - 16), (rx + 2, ry + rh - 6)], 2)
+                        pygame.draw.lines(surf, (238, 255, 250), False, [(cx_p, cy_p), (rx + rw - 5, ry + rh - 14), (rx + rw - 1, ry + rh - 4)], 2)
+                        pygame.draw.line(surf, (214, 255, 242), (rx + 4, cy_p - 4), (rx + rw - 4, cy_p + 6), 1)
+                    else:
+                        pygame.draw.line(surf, (238, 255, 250), (rx + rw - 2, ry + 2), (rx + 2, ry + rh - 2), 1)
+                if t >= 1.44 and self._adj_pod_rect is not None:
+                    ap = self._adj_pod_rect
+                    arx, ary = ap.x - wx_off, ap.y - wy_off
+                    pygame.draw.line(surf, (226, 255, 246), (arx + 2, ary + 18), (arx + 11, ary + 24), 1)
+
+                # Highlighted glass edge shimmer as pressure peaks right before shatter
+                edge_col = (232, 255, 246) if t >= 1.32 else (172, 244, 232)
+                pygame.draw.rect(surf, edge_col, (rx, ry, rw, rh), 1)
 
         elif bid == "boss_bonejaw":
             # Surging V-wake + glowing red eyes beneath north swamp water!
