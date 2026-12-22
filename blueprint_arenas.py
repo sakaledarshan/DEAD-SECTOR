@@ -388,13 +388,21 @@ def _bp_canyon(arena: Arena, assets, rng: random.Random) -> None:
 def _bp_subway(arena: Arena, assets, rng: random.Random) -> None:
     arena.obstacles.append(_r(0, 0, 960, 64))
     recs = [
-        ("info_kiosk", _r(428, 76, 112, 46)),
+        ("info_kiosk", _r(429, 79, 112, 44)),
+        ("newsstand", _r(835, 64, 110, 54)),
         ("train_top", _r(150, 346, 600, 48)),
         ("train_bot", _r(560, 462, 330, 42)),
-        ("vending_row", _r(700, 68, 72, 24)),
-        ("bench_1", _r(176, 282, 36, 14)),
-        ("bench_2", _r(540, 282, 36, 14)),
-        ("bench_3", _r(780, 282, 36, 14)),
+        ("vending_row", _r(700, 68, 92, 34)),
+        ("bench_1", _r(198, 286, 44, 16)),
+        ("bench_2", _r(538, 286, 44, 16)),
+        ("bench_3", _r(778, 276, 44, 16)),
+        # Mid-platform structural colonnade pillar bases (uniform 140px pitch, clear of wall props!)
+        ("pillar_1", _r(114, 190, 12, 16)),
+        ("pillar_2", _r(254, 190, 12, 16)),
+        ("pillar_3", _r(394, 190, 12, 16)),
+        ("pillar_4", _r(534, 190, 12, 16)),
+        ("pillar_5", _r(674, 190, 12, 16)),
+        ("pillar_6", _r(814, 190, 12, 16)),
     ]
     for _, r in recs:
         arena.obstacles.append(r)
@@ -404,13 +412,13 @@ def _bp_subway(arena: Arena, assets, rng: random.Random) -> None:
     arena.hazards.append(HazardZone(_r(754, 360, 206, 36), "shock", 18.0, 1.0))
     arena.hazards.append(HazardZone(_r(0, 450, 554, 36), "shock", 18.0, 1.0))
 
-    # Glossy platform puddles
-    for px, py, rx, ry in ((220, 250, 30, 10), (700, 220, 32, 10), (480, 150, 20, 7), (380, 296, 26, 7)):
+    # Glossy platform puddles (synced clear of trash bins & benches!)
+    for px, py, rx, ry in ((258, 262, 26, 9), (700, 220, 32, 10), (480, 152, 20, 7), (416, 298, 24, 7)):
         arena.water_puddles.append(WaterPuddle(_px(px), _py(py), _px(rx), _py(ry)))
 
     for lx, ly in ((120, 52), (480, 52), (840, 52), (90, 388), (560, 480), (800, 388)):
         arena.lights.append(LightSource(*_pt(lx, ly), "cyan_lg", flicker=0.10, phase=rng.uniform(0, 6.2)))
-    for bx, by in ((280, 240), (640, 240), (820, 210), (140, 420)):
+    for bx, by in ((320, 240), (640, 240), (860, 220), (140, 420)):
         arena.barrels.append(ExplosiveBarrel(*_pt(bx, by)))
 
     arena.player_spawn = _pt(240, 210)
