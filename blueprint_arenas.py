@@ -152,9 +152,9 @@ def _bp_biolab(arena: Arena, assets, rng: random.Random) -> None:
     recs = [
         # Central 4-pod containment tank landmark (exact match to b_a.py s.block(412, 188, 180, 84, 14))
         ("containment_tank", _r(411, 187, 182, 100)),
-        # West server rack banks
-        ("server_bank_top", _r(20, 92, 66, 176)),
-        ("server_bank_bot", _r(20, 326, 34, 128)),
+        # West server rack banks (aligned 3x2 grid clear of horizontal hazard corridor)
+        ("server_bank_top", _r(5, 91, 80, 136)),
+        ("server_bank_bot", _r(5, 329, 80, 136)),
         # Interior steel bulkhead partitions with wide center & flank doorways
         ("part_w_top", _r(189, 79, 14, 146)),
         ("part_w_bot", _r(189, 339, 14, 174)),
@@ -169,10 +169,10 @@ def _bp_biolab(arena: Arena, assets, rng: random.Random) -> None:
     arena.steam_valves.append(SteamValve(_px(700), _py(218), -1, 0))
     arena.steam_valves.append(SteamValve(_px(700), _py(340), -1, 0))
 
-    # Glowing toxic acid pools matching baked green puddles 1:1
+    # Glowing toxic acid pools matching baked green puddles 1:1 (clear of partition & cryo pods!)
     for px, py, rx, ry in (
-        (210, 190, 30, 12), (520, 130, 24, 10), (780, 410, 32, 12),
-        (140, 430, 24, 10), (880, 160, 20, 8), (430, 470, 22, 8), (640, 360, 18, 7),
+        (272, 192, 28, 11), (520, 130, 24, 10), (784, 376, 30, 11),
+        (140, 430, 24, 10), (878, 178, 20, 8), (430, 470, 22, 8), (640, 360, 18, 7),
     ):
         arena.hazards.append(HazardZone(_r(px - rx, py - ry, rx * 2, ry * 2), "acid", 12.0, 0.85))
         arena.lights.append(LightSource(*_pt(px, py), "acid_sm", flicker=0.08, phase=rng.uniform(0, 6.2)))
