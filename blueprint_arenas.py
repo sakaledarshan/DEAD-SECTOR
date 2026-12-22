@@ -107,13 +107,17 @@ def _bp_city(arena: Arena, assets, rng: random.Random) -> None:
     for _, r in recs:
         arena.obstacles.append(r)
 
-    # Interactive Alarm Cars aligned right over the baked parked cars!
+    # Interactive Alarm Cars aligned right over all baked parked cars (3 road + 4 bottom lot stalls)!
     for key, x, y in (
         ("car_tan", 780, 202),
         ("car_rust", 130, 358),
         ("car_grey", 590, 190),
+        ("car_grey", 76, 506),
+        ("car_tan", 246, 506),
+        ("car_rust", 466, 506),
+        ("car_tan", 686, 506),
     ):
-        cr = _r(x - 24, y - 14, 48, 22)
+        cr = _r(x - 24, y - 22, 48, 22)
         arena.alarm_cars.append(AlarmCar(-1, key, float(cr.centerx), float(cr.centery), float(cr.w), float(cr.h)))
         arena.obstacles.append(cr)
 
