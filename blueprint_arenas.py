@@ -146,16 +146,16 @@ def _bp_biolab(arena: Arena, assets, rng: random.Random) -> None:
     arena.obstacles.append(_r(0, 0, 960, 76))
     arena.obstacles.append(_r(0, 514, 960, 30))
     recs = [
-        # Central 4-pod containment tank landmark
-        ("containment_tank", _r(410, 186, 140, 92)),
+        # Central 4-pod containment tank landmark (exact match to b_a.py s.block(412, 188, 180, 84, 14))
+        ("containment_tank", _r(411, 187, 182, 100)),
         # West server rack banks
         ("server_bank_top", _r(20, 92, 66, 176)),
         ("server_bank_bot", _r(20, 326, 34, 128)),
         # Interior steel bulkhead partitions with wide center & flank doorways
-        ("part_w_top", _r(190, 80, 14, 138)),
-        ("part_w_bot", _r(190, 340, 14, 172)),
-        ("part_e_top", _r(700, 80, 14, 138)),
-        ("part_e_bot", _r(700, 340, 14, 172)),
+        ("part_w_top", _r(189, 79, 14, 146)),
+        ("part_w_bot", _r(189, 339, 14, 174)),
+        ("part_e_top", _r(699, 79, 14, 146)),
+        ("part_e_bot", _r(699, 339, 14, 174)),
     ]
     for _, r in recs:
         arena.obstacles.append(r)
