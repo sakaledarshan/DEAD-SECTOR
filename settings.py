@@ -15,9 +15,9 @@ WINDOW_H = 810
 FPS = 60
 MAX_DT = 0.05
 
-# Arena world dimensions (slightly larger than viewport for subtle dynamic camera)
-WORLD_W = 608
-WORLD_H = 352
+# Arena world dimensions (native 1:1 with baked 960x544 biome artwork for proper entity scale)
+WORLD_W = 960
+WORLD_H = 544
 TILE = 16
 
 GAME_TITLE = "DEAD SECTOR"

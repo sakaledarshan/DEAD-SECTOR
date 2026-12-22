@@ -19,9 +19,10 @@ def _bounded_wall(g: pygame.Surface, rect: pygame.Rect, top_c: tuple[int, int, i
 
 
 def _floor_grain(g: pygame.Surface, base: tuple[int, int, int], dark: tuple[int, int, int], light: tuple[int, int, int], rng: random.Random, count: int = 1600) -> None:
+    gw, gh = g.get_size()
     g.fill(base)
     for _ in range(count):
-        px, py = rng.randint(0, WORLD_W - 1), rng.randint(0, WORLD_H - 1)
+        px, py = rng.randint(0, gw - 1), rng.randint(0, gh - 1)
         g.set_at((px, py), dark if rng.random() < 0.55 else light)
 
 
@@ -32,18 +33,23 @@ def build_boss_arena(biome_id: str, assets, seed: int | None = None) -> Arena:
     biome = BIOME_BY_ID.get(biome_id, BIOMES[0])
     pal = BIOME_PALETTES.get(biome.id, BIOME_PALETTES["city"])
     rng = random.Random(seed if seed is not None else 9001)
-    g = pygame.Surface((WORLD_W, WORLD_H))
+    room_w, room_h = 608, 352
+    ox = (WORLD_W - room_w) // 2
+    oy = (WORLD_H - room_h) // 2
+    full_g = pygame.Surface((WORLD_W, WORLD_H))
+    full_g.fill(pal.wall.shadow)
+    g = pygame.Surface((room_w, room_h))
     decals = pygame.Surface((WORLD_W, WORLD_H), pygame.SRCALPHA)
     arena = Arena(biome=biome, ground=g, decals=decals, variant="BOSS")
-    cx, cy = WORLD_W // 2, WORLD_H // 2
+    cx, cy = room_w // 2, room_h // 2
 
     # 4 perimeter bounded walls (matching biome material, NO black void edges!)
     bt = 22
     gates = [
-        pygame.Rect(0, 0, WORLD_W, bt + 14),
-        pygame.Rect(0, WORLD_H - bt, WORLD_W, bt),
-        pygame.Rect(0, 0, bt, WORLD_H),
-        pygame.Rect(WORLD_W - bt, 0, bt, WORLD_H),
+        pygame.Rect(0, 0, room_w, bt + 14),
+        pygame.Rect(0, room_h - bt, room_w, bt),
+        pygame.Rect(0, 0, bt, room_h),
+        pygame.Rect(room_w - bt, 0, bt, room_h),
     ]
 
     if biome.id == "city":
@@ -197,12 +203,48 @@ def build_boss_arena(biome_id: str, assets, seed: int | None = None) -> Arena:
     # Paint biome-themed bounded perimeter walls (no black void edges!)
     for gr in gates:
         _bounded_wall(g, gr, pal.wall.light, pal.wall.base, pal.wall.highlight)
-        arena.obstacles.append(gr)
 
-    arena.player_spawn = (196, 178)
+    # Frame the tight 608x352 boss chamber centered inside WORLD_W x WORLD_H
+    full_g.blit(g, (ox, oy))
+    # Subtle bevel border separating the chamber frame from the thick outer walls
+    pygame.draw.rect(full_g, pal.wall.base, (0, 0, WORLD_W, oy))
+    pygame.draw.rect(full_g, pal.wall.base, (0, oy + room_h, WORLD_W, WORLD_H - (oy + room_h)))
+    pygame.draw.rect(full_g, pal.wall.base, (0, oy, ox, room_h))
+    pygame.draw.rect(full_g, pal.wall.base, (ox + room_w, oy, WORLD_W - (ox + room_w), room_h))
+    pygame.draw.rect(full_g, pal.wall.highlight, (ox, oy, room_w, room_h), 1)
+    arena.ground = full_g
+
+    # Shift all interior coordinates into WORLD_W x WORLD_H space
+    arena.obstacles = [r.move(ox, oy) for r in arena.obstacles]
+    for hz in arena.hazards:
+        hz.rect = hz.rect.move(ox, oy)
+    for br in arena.barrels:
+        br.x += ox
+        br.y += oy
+    for lt in arena.lights:
+        lt.x += ox
+        lt.y += oy
+    arena.water_deck_rects = [r.move(ox, oy) for r in arena.water_deck_rects]
+    arena.ice_zones = [r.move(ox, oy) for r in arena.ice_zones]
+    for cc in arena.circus_cannons:
+        cc.x += ox
+        cc.y += oy
+    for wp in arena.water_puddles:
+        wp.cx += ox
+        wp.cy += oy
+
+    # Solid outer containment walls extending all the way to WORLD_W x WORLD_H edges
+    arena.obstacles.extend([
+        pygame.Rect(0, 0, WORLD_W, oy + bt + 14),
+        pygame.Rect(0, oy + room_h - bt, WORLD_W, WORLD_H - (oy + room_h - bt)),
+        pygame.Rect(0, 0, ox + bt, WORLD_H),
+        pygame.Rect(ox + room_w - bt, 0, WORLD_W - (ox + room_w - bt), WORLD_H),
+    ])
+
+    arena.player_spawn = (196 + ox, 178 + oy)
     arena.spawn_points = [
-        (376, 178), (304, 88), (304, 260), (470, 178),
-        (246, 92), (246, 256), (392, 92), (392, 256),
+        (376 + ox, 178 + oy), (304 + ox, 88 + oy), (304 + ox, 260 + oy), (470 + ox, 178 + oy),
+        (246 + ox, 92 + oy), (246 + ox, 256 + oy), (392 + ox, 92 + oy), (392 + ox, 256 + oy),
     ]
     arena.layout_report = validate_arena(arena, variant="BOSS")
     return arena

@@ -10,6 +10,14 @@ import pygame
 
 from settings import OUTLINE, PLAY_H, VIRTUAL_W, WORLD_H, WORLD_W
 
+# Offset centering the 608x352 boss chamber inside WORLD_W x WORLD_H
+_BOX = (WORLD_W - 608) // 2
+_BOY = (WORLD_H - 352) // 2
+
+
+def _bp(x: float, y: float) -> tuple[float, float]:
+    return (x + _BOX, y + _BOY)
+
 
 def _ease_out_cubic(t: float) -> float:
     t = max(0.0, min(1.0, t))
@@ -236,6 +244,18 @@ def get_boss_intro_spec(boss_id: str) -> BossIntroSpec | None:
     return BOSS_INTRO_SPECS.get(boss_id)
 
 
+# Shift every boss intro spec into WORLD_W x WORLD_H space matching boss_arena.py
+for _k, _sp in list(BOSS_INTRO_SPECS.items()):
+    BOSS_INTRO_SPECS[_k] = BossIntroSpec(
+        **{
+            **_sp.__dict__,
+            "anchor": _bp(*_sp.anchor),
+            "final_pos": _bp(*_sp.final_pos),
+            "secondary_final_pos": _bp(*_sp.secondary_final_pos) if _sp.secondary_final_pos is not None else None,
+        }
+    )
+
+
 class BossIntroController:
     """Drives the 6-beat cinematic transition, world prop animation, and safe handoff."""
 
@@ -364,11 +384,12 @@ class BossIntroController:
         return ax, ay
 
     def _spawn_burst(self, x: float, y: float, count: int, speed: float, color: tuple[int, int, int], life: float = 0.45, spread_up: bool = False) -> None:
+        wx, wy = x + _BOX, y + _BOY
         for _ in range(count):
             ang = self.rng.uniform(-math.pi * 0.9, -math.pi * 0.1) if spread_up else self.rng.uniform(0.0, math.tau)
             spd = self.rng.uniform(speed * 0.35, speed)
             lf = self.rng.uniform(life * 0.65, life)
-            self.sparks.append([x, y, math.cos(ang) * spd, math.sin(ang) * spd, lf, lf, float(color[0]), float(color[1]), float(color[2])])
+            self.sparks.append([wx, wy, math.cos(ang) * spd, math.sin(ang) * spd, lf, lf, float(color[0]), float(color[1]), float(color[2])])
 
     def _bake_decal_once(self, game) -> None:
         if self.spec is None or "decal" in self.fired_events:
@@ -380,24 +401,24 @@ class BossIntroController:
         bid = self.spec.boss_id
         if bid == "boss_wrecker":
             # Permanent cracked wall breach mark
-            pygame.draw.rect(dec, (24, 22, 26, 230), (274, 14, 60, 24))
+            pygame.draw.rect(dec, (24, 22, 26, 230), (274 + _BOX, 14 + _BOY, 60, 24))
             for ox in range(278, 330, 8):
-                pygame.draw.line(dec, (108, 112, 118, 210), (ox, 20), (ox + 4, 34), 2)
+                pygame.draw.line(dec, (108, 112, 118, 210), (ox + _BOX, 20 + _BOY), (ox + 4 + _BOX, 34 + _BOY), 2)
         elif bid == "boss_specimen_zero":
             # Dripping green bio-splatter at shattered tank base
-            pygame.draw.ellipse(dec, (92, 214, 48, 155), (272, 128, 64, 32))
-            pygame.draw.ellipse(dec, (168, 255, 118, 125), (282, 134, 42, 16))
+            pygame.draw.ellipse(dec, (92, 214, 48, 155), (272 + _BOX, 128 + _BOY, 64, 32))
+            pygame.draw.ellipse(dec, (168, 255, 118, 125), (282 + _BOX, 134 + _BOY, 42, 16))
         elif bid == "boss_bonejaw":
             # Cracked plank water-slick mark on north pier
-            pygame.draw.ellipse(dec, (34, 52, 42, 165), (274, 72, 60, 34))
-            pygame.draw.line(dec, (28, 20, 14, 220), (284, 78), (322, 96), 2)
+            pygame.draw.ellipse(dec, (34, 52, 42, 165), (274 + _BOX, 72 + _BOY, 60, 34))
+            pygame.draw.line(dec, (28, 20, 14, 220), (284 + _BOX, 78 + _BOY), (322 + _BOX, 96 + _BOY), 2)
         elif bid == "boss_wendigo":
             # Radial ice crack fractures on frozen lake
             for ang in range(0, 360, 45):
                 rad = math.radians(ang)
                 pygame.draw.line(
                     dec, (212, 246, 255, 185),
-                    (304, 160), (int(304 + math.cos(rad) * 34), int(160 + math.sin(rad) * 24)), 2,
+                    (304 + _BOX, 160 + _BOY), (int(304 + _BOX + math.cos(rad) * 34), int(160 + _BOY + math.sin(rad) * 24)), 2,
                 )
 
     def _apply_boss_pose(self, primary, secondary=None) -> None:
@@ -405,56 +426,58 @@ class BossIntroController:
             return
         bid = self.spec.boss_id
         fx, fy = self.spec.final_pos
+        fx_l, fy_l = fx - _BOX, fy - _BOY
         t = self.t
 
         if bid == "boss_wrecker":
             p = _ease_out_cubic(max(0.0, (t - 1.32) / 0.42))
             primary.x = fx
-            primary.y = 48.0 + (fy - 48.0) * p
+            primary.y = _BOY + 48.0 + (fy_l - 48.0) * p
         elif bid == "boss_specimen_zero":
             p = _ease_out_cubic(max(0.0, (t - 1.60) / 0.45))
             primary.x = fx
-            primary.y = 114.0 + (fy - 114.0) * p
+            primary.y = _BOY + 114.0 + (fy_l - 114.0) * p
         elif bid == "boss_bonejaw":
             if t < 1.68:
-                primary.x, primary.y = fx, 56.0
+                primary.x, primary.y = fx, _BOY + 56.0
             else:
                 p = _ease_out_cubic(min(1.0, (t - 1.68) / 0.42))
                 primary.x = fx
-                primary.y = 60.0 + (fy - 60.0) * p - math.sin(p * math.pi) * 26.0
+                primary.y = _BOY + 60.0 + (fy_l - 60.0) * p - math.sin(p * math.pi) * 26.0
         elif bid == "boss_forgemaster":
             if t < 1.84:
                 p = max(0.0, (t - 0.72) / 1.12)
                 primary.x = fx
-                primary.y = -32.0 + (fy + 32.0) * (p ** 1.45)
+                primary.y = _BOY - 32.0 + (fy_l + 32.0) * (p ** 1.45)
             else:
                 primary.x, primary.y = fx, fy
         elif bid == "boss_wendigo":
             if t < 1.52:
-                primary.x, primary.y = fx, -26.0
+                primary.x, primary.y = fx, _BOY - 26.0
             else:
                 p = _ease_out_cubic(min(1.0, (t - 1.52) / 0.14))
                 primary.x = fx
-                primary.y = 88.0 + (fy - 88.0) * p
+                primary.y = _BOY + 88.0 + (fy_l - 88.0) * p
         elif bid == "ringmaster":
             p = _ease_out_cubic(max(0.0, (t - 1.42) / 0.24))
             primary.x = fx
-            primary.y = 104.0 + (fy - 104.0) * p
+            primary.y = _BOY + 104.0 + (fy_l - 104.0) * p
         elif bid == "boss_deadeye":
             p1 = _ease_out_cubic(max(0.0, (t - 0.78) / 0.36))
-            primary.x = 396.0 + (fx - 396.0) * p1
-            primary.y = 122.0 + (fy - 122.0) * p1
+            primary.x = _BOX + 396.0 + (fx_l - 396.0) * p1
+            primary.y = _BOY + 122.0 + (fy_l - 122.0) * p1
             if secondary is not None and self.spec.secondary_final_pos is not None:
                 sx, sy = self.spec.secondary_final_pos
+                sx_l, sy_l = sx - _BOX, sy - _BOY
                 p2 = _ease_out_cubic(max(0.0, (t - 1.50) / 0.34))
-                secondary.x = 396.0 + (sx - 396.0) * p2
-                secondary.y = 224.0 + (sy - 224.0) * p2
+                secondary.x = _BOX + 396.0 + (sx_l - 396.0) * p2
+                secondary.y = _BOY + 224.0 + (sy_l - 224.0) * p2
         elif bid == "boss_conductor":
             # Step cleanly out of the stopped subway train doorway (y=282 -> 236)!
             p = _ease_out_cubic(max(0.0, (t - 2.22) / 0.56))
             step_bob = abs(math.sin(p * math.pi * 2.0)) * (3.0 if p < 0.99 else 0.0)
             primary.x = fx
-            primary.y = 282.0 + (fy - 282.0) * p - step_bob
+            primary.y = _BOY + 282.0 + (fy_l - 282.0) * p - step_bob
         else:
             primary.x, primary.y = fx, fy
 
@@ -496,7 +519,7 @@ class BossIntroController:
             cam = getattr(game, "camera", None)
             if cam is not None:
                 cam.add_shake(7.8 if spec.boss_id == "boss_forgemaster" else 6.2)
-            fx, fy = spec.final_pos
+            fx, fy = spec.final_pos[0] - _BOX, spec.final_pos[1] - _BOY
             if spec.boss_id == "boss_wrecker":
                 self._spawn_burst(304, 46, 28, 128, (176, 172, 162), 0.65)
             elif spec.boss_id == "boss_specimen_zero":
@@ -561,6 +584,8 @@ class BossIntroController:
     def draw_world_underlay(self, surf: pygame.Surface, cam_ox: int, cam_oy: int) -> None:
         if not self.active or self.spec is None:
             return
+        cam_ox -= _BOX
+        cam_oy -= _BOY
         bid = self.spec.boss_id
         t = self.t
 
@@ -671,6 +696,9 @@ class BossIntroController:
     def draw_world_overlay(self, surf: pygame.Surface, cam_ox: int, cam_oy: int) -> None:
         if not self.active or self.spec is None:
             return
+        world_ox, world_oy = cam_ox, cam_oy
+        cam_ox -= _BOX
+        cam_oy -= _BOY
         bid = self.spec.boss_id
         t = self.t
 
@@ -725,7 +753,7 @@ class BossIntroController:
         for s in self.sparks:
             alpha_k = s[4] / max(0.01, s[5])
             sz = 2 if alpha_k < 0.5 else 3
-            pygame.draw.rect(surf, (int(s[6]), int(s[7]), int(s[8])), (int(s[0]) - cam_ox, int(s[1]) - cam_oy, sz, sz))
+            pygame.draw.rect(surf, (int(s[6]), int(s[7]), int(s[8])), (int(s[0]) - world_ox, int(s[1]) - world_oy, sz, sz))
 
     def _draw_subway_train(self, surf: pygame.Surface, cam_ox: int, cam_oy: int, *, front_doors: bool) -> None:
         tx = int(self._conductor_train_x()) - cam_ox

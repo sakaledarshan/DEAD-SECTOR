@@ -114,7 +114,7 @@ def _bp_city(arena: Arena, assets, rng: random.Random) -> None:
         ("car_grey", 590, 190),
     ):
         cr = _r(x - 24, y - 14, 48, 22)
-        arena.alarm_cars.append(AlarmCar(-1, key, float(cr.x), float(cr.y), float(cr.w), float(cr.h)))
+        arena.alarm_cars.append(AlarmCar(-1, key, float(cr.centerx), float(cr.centery), float(cr.w), float(cr.h)))
         arena.obstacles.append(cr)
 
     # Subtle glossy street puddles
