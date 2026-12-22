@@ -207,14 +207,14 @@ def _bp_bayou(arena: Arena, assets, rng: random.Random) -> None:
     ]
     arena.water_deck_rects.extend(decks)
 
-    # Central stilt shack landmark
-    recs = [("stilt_shack", _r(408, 214, 144, 70))]
+    # Central stilt shack landmark (exact match to b_a.py shack(408, 214, 144, 70) + front face 12px)
+    recs = [("stilt_shack", _r(407, 213, 146, 84))]
     for _, r in recs:
         arena.obstacles.append(r)
 
     for bx, by in ((454, 46), (700, 280), (260, 112), (610, 146), (350, 280)):
         arena.barrels.append(ExplosiveBarrel(*_pt(bx, by)))
-    for lx, ly in ((424, 232), (544, 232), (444, 112), (516, 442), (160, 126), (790, 126), (160, 450), (800, 450), (90, 272), (870, 272)):
+    for lx, ly in ((416, 286), (544, 286), (444, 112), (516, 434), (160, 114), (790, 114), (160, 434), (800, 434), (90, 272), (870, 272)):
         arena.lights.append(LightSource(*_pt(lx, ly), "amber_md", flicker=0.09, phase=rng.uniform(0, 6.2)))
 
     arena.player_spawn = _pt(330, 272)
