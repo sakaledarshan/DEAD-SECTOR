@@ -353,7 +353,6 @@ def _bp_canyon(arena: Arena, assets, rng: random.Random) -> None:
     arena.obstacles.append(_r(0, 0, 960, 78))
     recs = [
         ("mesa_right", _r(740, 78, 220, 150)),
-        ("mine_mouth", _r(0, 196, 70, 70)),
         ("saloon", _r(160, 90, 150, 64)),
         ("water_tower", _r(674, 210, 36, 40)),
         ("wagon", _r(540, 380, 62, 34)),
