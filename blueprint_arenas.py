@@ -86,12 +86,12 @@ def _finalize_records(arena: Arena, items: list[tuple[str, pygame.Rect]]) -> Non
 def _bp_city(arena: Arena, assets, rng: random.Random) -> None:
     # Top storefront row (DINER, PAWN, HOTEL, PHARMACY, BAR, MARKET)
     arena.obstacles.append(_r(0, 0, 960, 96))
-    # Sidewalk dumpsters & parking kiosk
+    # Sidewalk dumpsters (at building seams & far corner, clear of doors) & raised kiosk island
     recs = [
-        ("dumpster_1", _r(214, 104, 30, 18)),
-        ("dumpster_2", _r(420, 106, 30, 18)),
-        ("dumpster_3", _r(842, 104, 30, 18)),
-        ("kiosk", _r(820, 468, 90, 34)),
+        ("dumpster_1", _r(253, 111, 40, 29)),
+        ("dumpster_2", _r(435, 111, 40, 29)),
+        ("dumpster_3", _r(913, 111, 40, 29)),
+        ("kiosk", _r(803, 455, 126, 70)),
     ]
     # Iconic crashed yellow school bus (central landmark!)
     recs.append(("school_bus", _r(440, 248, 112, 38)))
@@ -124,7 +124,7 @@ def _bp_city(arena: Arena, assets, rng: random.Random) -> None:
     # Live explosive gas canisters + burning barrel light pools
     for bx, by in ((740, 276), (330, 220), (650, 296), (252, 412), (820, 396)):
         arena.barrels.append(ExplosiveBarrel(*_pt(bx, by)))
-    for fx, fy in ((196, 270), (872, 388), (330, 182)):
+    for fx, fy in ((152, 144), (872, 388), (330, 182)):
         arena.fire_points.append(_pt(fx, fy))
     for lx, ly in ((130, 112), (330, 112), (560, 112), (780, 112), (400, 404), (650, 404)):
         arena.lights.append(LightSource(*_pt(lx, ly), "orange_lg", flicker=0.05, phase=rng.uniform(0, 6.2)))
