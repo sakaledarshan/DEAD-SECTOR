@@ -219,19 +219,19 @@ BOSS_INTRO_SPECS: dict[str, BossIntroSpec] = {
         accent=(98, 228, 255),
         accent_alt=(232, 178, 54),
         duration=4.0,
-        anchor=(304.0, 232.0),
+        anchor=(304.0, 248.0),
         final_pos=(304.0, 236.0),
-        reveal_time=2.22,
+        reveal_time=0.62,
         title_start=2.88,
         title_end=3.54,
-        hitstop_at=2.66,
+        hitstop_at=2.68,
         sfx_cues=(
             (0.10, "train_bell", 0.82),
-            (0.62, "train_pass", 0.72),
-            (0.95, "train_brake", 0.86),
-            (1.86, "door_slide", 0.90),
-            (1.94, "steam", 0.76),
-            (2.64, "zap", 0.86),
+            (0.62, "train_pass", 0.78),
+            (0.95, "train_brake", 0.88),
+            (1.90, "steam", 0.72),
+            (2.24, "stomp", 0.86),
+            (2.66, "zap", 0.90),
             (2.86, "boss_horn", 0.94),
         ),
     ),
@@ -272,7 +272,9 @@ class BossIntroController:
         self.rng = random.Random(31337)
         self.sparks: list[list[float]] = []  # [x, y, vx, vy, life, max_life, r, g, b]
         self.train_linger: bool = False
-        self.train_stop_x: float = 152.0  # Center car door aligns precisely with x=304!
+        self.train_stop_x: float = 304.0  # Rear tail-light bumper stops dead-center at local x=304!
+        self._train_spr: pygame.Surface | None = None
+        self._train_spr_loaded: bool = False
 
     def start(self, spec: BossIntroSpec, boss_entity, secondary_entity=None, player_pos: tuple[float, float] = (196.0, 178.0)) -> None:
         self.active = True
@@ -473,11 +475,22 @@ class BossIntroController:
                 secondary.x = _BOX + 396.0 + (sx_l - 396.0) * p2
                 secondary.y = _BOY + 224.0 + (sy_l - 224.0) * p2
         elif bid == "boss_conductor":
-            # Step cleanly out of the stopped subway train doorway (y=282 -> 236)!
-            p = _ease_out_cubic(max(0.0, (t - 2.22) / 0.56))
-            step_bob = abs(math.sin(p * math.pi * 2.0)) * (3.0 if p < 0.99 else 0.0)
-            primary.x = fx
-            primary.y = _BOY + 282.0 + (fy_l - 282.0) * p - step_bob
+            # Ride in clinging visibly to the BACK (LEFT rear tail-light bumper!) of the speeding 3-car train!
+            tx = self._conductor_train_x()
+            if t < 1.88:
+                jolt = math.sin(t * 28.0) * (1.8 if t < 1.72 else 0.3)
+                primary.x = _BOX + tx - 10.0
+                primary.y = _BOY + 286.0 + jolt
+            elif t < 2.24:
+                # Tension crouch clinging to stopped rear bumper before leaping up onto platform!
+                primary.x = _BOX + self.train_stop_x - 10.0
+                primary.y = _BOY + 288.0
+            else:
+                # High parabolic vault off the back bumper right over the yellow tactile safety edge!
+                p = _ease_out_cubic(min(1.0, (t - 2.24) / 0.44))
+                arc = math.sin(p * math.pi) * 34.0
+                primary.x = _BOX + (self.train_stop_x - 10.0) + (fx_l - (self.train_stop_x - 10.0)) * p
+                primary.y = _BOY + 288.0 + (fy_l - 288.0) * p - arc
         else:
             primary.x, primary.y = fx, fy
 
@@ -541,19 +554,27 @@ class BossIntroController:
                 self._spawn_burst(304, 202, 26, 132, (98, 228, 255), 0.55)
 
         # Continuous subway brake sparks as the express decelerates onto the platform
-        if spec.boss_id == "boss_conductor" and 0.62 <= self.t <= 1.80:
+        if spec.boss_id == "boss_conductor" and 0.62 <= self.t <= 1.84:
             tx = self._conductor_train_x()
-            if self.rng.random() < 0.75:
-                for ox in (44, 148, 248, 326):
-                    self._spawn_burst(tx + ox, 314, 1, 88, (255, 198, 76), 0.25)
+            if self.rng.random() < 0.85:
+                # Sparks blasting off rear & mid steel bogies as the 3-car train screeches to a halt!
+                for ox in (18, 184, 214, 378):
+                    self._spawn_burst(tx + ox, 314, 1, 92, (255, 198, 76), 0.25)
+            # Crackling cyan slipstream arcs trailing off the clinging Conductor!
+            if self.rng.random() < 0.60:
+                self._spawn_burst(tx - 12, 282, 1, 68, (112, 238, 255), 0.24)
 
         # Update boss animations/positions
         primary = self.boss_refs[0] if self.boss_refs else None
         self._apply_boss_pose(primary, self.secondary_ref)
         if primary is not None:
             primary.anim_time += dt * 4.5
-            primary.facing_left = primary.x > self.return_pos[0]
-            primary.facing_angle = math.pi if primary.facing_left else 0.0
+            if spec.boss_id == "boss_conductor" and self.t < 2.24:
+                primary.facing_left = False
+                primary.facing_angle = 0.0
+            else:
+                primary.facing_left = primary.x > self.return_pos[0]
+                primary.facing_angle = math.pi if primary.facing_left else 0.0
         if self.secondary_ref is not None:
             self.secondary_ref.anim_time += dt * 4.5
             self.secondary_ref.facing_left = True
@@ -574,8 +595,8 @@ class BossIntroController:
         return False
 
     def _conductor_train_x(self) -> float:
-        p = max(0.0, min(1.0, (self.t - 0.62) / 1.24))
-        return -360.0 + (self.train_stop_x + 360.0) * _ease_out_quart(p)
+        p = max(0.0, min(1.0, (self.t - 0.62) / 1.26))
+        return -340.0 + (self.train_stop_x + 340.0) * _ease_out_quart(p)
 
     # -----------------------------------------------------------------------
     # World Underlay / Overlay Renderers (pixel-art matched to DEAD SECTOR)
@@ -684,13 +705,13 @@ class BossIntroController:
                 pygame.draw.line(surf, (255, 62, 62), (358 - cam_ox, 122 - cam_oy), (206 - cam_ox, 174 - cam_oy), 1)
 
         elif bid == "boss_conductor":
-            # Ambient amber/cyan warning glow across platform edge before train enters
+            # Ambient amber/cyan warning glow along the yellow tactile platform edge before train enters
             if t < 1.85:
-                strobe = (255, 198, 72, 46) if int(t * 8) % 2 == 0 else (98, 228, 255, 42)
-                s = pygame.Surface((WORLD_W, 44), pygame.SRCALPHA)
+                strobe = (255, 198, 72, 68) if int(t * 8) % 2 == 0 else (98, 228, 255, 52)
+                s = pygame.Surface((WORLD_W, 14), pygame.SRCALPHA)
                 s.fill(strobe)
-                surf.blit(s, (-cam_ox, 232 - cam_oy))
-            # Express subway train stops cleanly on track pit (y=268..330) behind stepping boss!
+                surf.blit(s, (-cam_ox, 258 - cam_oy))
+            # Detailed 3-car commuter train screeching right along the real boss-arena track (y=264 local)!
             self._draw_subway_train(surf, cam_ox, cam_oy, front_doors=False)
 
     def draw_world_overlay(self, surf: pygame.Surface, cam_ox: int, cam_oy: int) -> None:
@@ -703,15 +724,14 @@ class BossIntroController:
         t = self.t
 
         if bid == "boss_conductor":
-            # Sliding double steel doors & steam cloud over the doorway edge!
-            self._draw_subway_train(surf, cam_ox, cam_oy, front_doors=True)
-            if 1.86 <= t <= 2.85:
-                sp = (t - 1.86) / 0.99
-                alpha = int(165 * (1.0 - sp))
-                cloud = pygame.Surface((96, 44), pygame.SRCALPHA)
-                pygame.draw.ellipse(cloud, (218, 238, 248, alpha), (12, 8, 72, 28))
-                pygame.draw.ellipse(cloud, (255, 255, 255, alpha // 2), (24, 12, 48, 20))
-                surf.blit(cloud, (304 - 48 - cam_ox, 252 - int(sp * 18) - cam_oy))
+            # Cyan arc charge clinging to rear bumper during tension pause & slam lightning arc on landing!
+            tx = self._conductor_train_x() - cam_ox
+            if 1.86 <= t <= 2.30:
+                sp = (t - 1.86) / 0.44
+                alpha = int(155 * (1.0 - sp * 0.5))
+                cloud = pygame.Surface((56, 36), pygame.SRCALPHA)
+                pygame.draw.ellipse(cloud, (168, 238, 255, alpha), (4, 6, 48, 24))
+                surf.blit(cloud, (int(tx) - 28, 272 - cam_oy))
             if 2.60 <= t <= 3.15:
                 # Jagged electric cyan arc across center platform puddle (304, 198)
                 pts = [(274, 198), (288, 191), (302, 204), (318, 192), (334, 200)]
@@ -756,41 +776,31 @@ class BossIntroController:
             pygame.draw.rect(surf, (int(s[6]), int(s[7]), int(s[8])), (int(s[0]) - world_ox, int(s[1]) - world_oy, sz, sz))
 
     def _draw_subway_train(self, surf: pygame.Surface, cam_ox: int, cam_oy: int, *, front_doors: bool) -> None:
+        if front_doors:
+            return
+        if not self._train_spr_loaded:
+            self._train_spr_loaded = True
+            from pathlib import Path
+            tp = Path(__file__).resolve().parent / "assets" / "biomes" / "subway_train_top.png"
+            if tp.exists():
+                img = pygame.image.load(str(tp))
+                try:
+                    img = img.convert_alpha()
+                except pygame.error:
+                    pass
+                self._train_spr = img
         tx = int(self._conductor_train_x()) - cam_ox
-        ty = 268 - cam_oy
-        car_w, car_h = 304, 62
-        door_cx = tx + 152  # Stops precisely at world x=304!
-        door_open = _ease_out_cubic(max(0.0, (self.t - 1.86) / 0.36))
-        win_col = (108, 232, 255) if self.t >= 1.92 else (244, 198, 96)
-
-        if not front_doors:
-            # Trailing dark rear car for epic scale + main center car body
-            for ox in (-312, 0):
-                cx = tx + ox
-                pygame.draw.rect(surf, (32, 36, 44), (cx, ty + 6, car_w, car_h - 4))
-                pygame.draw.rect(surf, (92, 102, 118), (cx, ty, car_w, car_h - 8))
-                pygame.draw.rect(surf, (148, 158, 174), (cx, ty, car_w, 12))
-                pygame.draw.rect(surf, (98, 228, 255) if self.t >= 1.92 else (232, 178, 54), (cx, ty + 18, car_w, 4))
-                pygame.draw.rect(surf, OUTLINE, (cx, ty, car_w, car_h - 6), 2)
-                for wx in (20, 68, 206, 252):
-                    pygame.draw.rect(surf, win_col, (cx + wx, ty + 24, 34, 18))
-                    pygame.draw.rect(surf, (44, 58, 72), (cx + wx, ty + 24, 34, 18), 2)
-            # Headlight cones blasting right ahead of the nose!
-            if self.t >= 0.62:
-                beam = pygame.Surface((120, 56), pygame.SRCALPHA)
-                pygame.draw.polygon(beam, (255, 240, 178, 86), [(0, 18), (120, 0), (120, 56), (0, 38)])
-                surf.blit(beam, (tx + car_w, ty + 4))
-            # Dark recessed interior cabin with overhead cyan strip light & vertical steel grab-pole
-            pygame.draw.rect(surf, (16, 22, 32), (door_cx - 24, ty + 14, 48, 42))
-            if self.t >= 1.88:
-                pygame.draw.rect(surf, (98, 228, 255), (door_cx - 18, ty + 16, 36, 4))
-                pygame.draw.rect(surf, (38, 68, 86), (door_cx - 20, ty + 20, 40, 28))
-                pygame.draw.line(surf, (132, 152, 168), (door_cx, ty + 20), (door_cx, ty + 48), 2)
-                pygame.draw.rect(surf, (98, 228, 255), (door_cx - 24, ty + 50, 48, 2))
-        else:
-            # Sliding steel double doors parting left & right!
-            slide = int(door_open * 20)
-            pygame.draw.rect(surf, (124, 134, 148), (door_cx - 24 - slide, ty + 14, 23, 40))
-            pygame.draw.rect(surf, (124, 134, 148), (door_cx + 1 + slide, ty + 14, 23, 40))
-            pygame.draw.rect(surf, OUTLINE, (door_cx - 24 - slide, ty + 14, 23, 40), 1)
-            pygame.draw.rect(surf, OUTLINE, (door_cx + 1 + slide, ty + 14, 23, 40), 1)
+        ty = 264 - cam_oy
+        if self._train_spr is not None:
+            # Blit our real 3-car commuter train sprite right along the steel track!
+            surf.blit(self._train_spr, (tx - 6, ty))
+            # Subtle rear red brake pulse illuminating the clinging boss!
+            if int(self.t * 10) % 2 == 0:
+                gl = pygame.Surface((48, 34), pygame.SRCALPHA)
+                pygame.draw.ellipse(gl, (255, 58, 52, 72), gl.get_rect())
+                surf.blit(gl, (tx - 24, ty + 18))
+            return
+        # Minimal fallback if sprite missing
+        pygame.draw.rect(surf, (196, 204, 214), (tx, ty + 4, 600, 44))
+        pygame.draw.rect(surf, (196, 52, 54), (tx, ty + 38, 600, 10))
+        pygame.draw.rect(surf, OUTLINE, (tx, ty + 4, 600, 44), 2)

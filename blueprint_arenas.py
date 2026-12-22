@@ -390,7 +390,6 @@ def _bp_subway(arena: Arena, assets, rng: random.Random) -> None:
     recs = [
         ("info_kiosk", _r(429, 79, 112, 44)),
         ("newsstand", _r(835, 64, 110, 54)),
-        ("train_top", _r(150, 346, 600, 48)),
         ("train_bot", _r(560, 462, 330, 42)),
         ("vending_row", _r(700, 68, 92, 34)),
         ("bench_1", _r(168, 282, 44, 16)),
@@ -407,9 +406,8 @@ def _bp_subway(arena: Arena, assets, rng: random.Random) -> None:
     for _, r in recs:
         arena.obstacles.append(r)
 
-    # Electrified track hazard lanes beside/between the trains
-    arena.hazards.append(HazardZone(_r(0, 360, 146, 36), "shock", 18.0, 1.0))
-    arena.hazards.append(HazardZone(_r(754, 360, 206, 36), "shock", 18.0, 1.0))
+    # Electrified track hazard lanes (entire empty top track + open bottom track section!)
+    arena.hazards.append(HazardZone(_r(0, 356, 960, 36), "shock", 18.0, 1.0))
     arena.hazards.append(HazardZone(_r(0, 450, 554, 36), "shock", 18.0, 1.0))
 
     # Glossy platform puddles (synced strictly to open bays clear of pillars, benches & bins!)

@@ -330,6 +330,8 @@ class DeadSectorGame:
         self.train_warn: float = 0.0
         self.train_active: bool = False
         self.train_x: float = -260.0
+        self._subway_train_spr: pygame.Surface | None = None
+        self._subway_train_loaded: bool = False
         self.alarm_sfx_cd: float = 0.0
         # 8-Biome Boss system state
         self.boss_intro = BossIntroController()
@@ -2932,23 +2934,24 @@ class DeadSectorGame:
                 alive_dyn.append(dn)
         self.dynamites = alive_dyn
 
-        # --- SUBWAY: Passing Express Train & Electrified Puddles ---
+        # --- SUBWAY: Passing Express Train along REAL top track & Electrified Puddles ---
         if bid == "subway":
+            track_y0, track_y1 = (368.0, 420.0) if self.arena.variant == "BOSS" else (344.0, 398.0)
             if self.train_active:
-                self.train_x += 580.0 * dt
-                self.shake = max(self.shake, 3.8)
+                self.train_x += 620.0 * dt
+                self.shake = max(self.shake, 3.2)
                 for e in self.enemies:
-                    if not e.dead and 282 <= e.y <= 344 and self.train_x - 240 <= e.x <= self.train_x:
+                    if not e.dead and track_y0 <= e.y <= track_y1 and self.train_x - 620 <= e.x <= self.train_x:
                         e.dead = True
                         self._on_enemy_killed(e)
                         self.texts.append(FloatingText(e.x, e.y - 12, "SPLAT!", COLOR_CYAN, life=0.6))
-                if self.train_x > WORLD_W + 280:
+                if self.train_x > WORLD_W + 660:
                     self.train_active = False
             elif self.train_warn > 0:
                 self.train_warn -= dt
                 if self.train_warn <= 0:
                     self.train_active = True
-                    self.train_x = -24.0
+                    self.train_x = -20.0
                     self.audio.play("train_pass", 0.90)
             else:
                 self.train_timer -= dt
@@ -3572,20 +3575,32 @@ class DeadSectorGame:
             if int(dn.fuse * 14) % 2 == 0:
                 pygame.draw.circle(pv, COLOR_YELLOW, (dx, dy - 5), 2)
 
-        # Subway high-speed derelict Express Train & warning blinkers!
-        if self.train_warn > 0:
+        # Subway high-speed 3-car Commuter Train running cleanly along the REAL top track!
+        if self.train_warn > 0 and not self.boss_intro.active:
             col = COLOR_RED_BRIGHT if int(self.fire_anim_t * 16) % 2 == 0 else COLOR_YELLOW
-            pygame.draw.rect(pv, col, (0, 274 - cy, VIRTUAL_W, 3))
-        if self.train_active:
-            tx = int(self.train_x - cx)
-            ty = int(286 - cy)
-            car_rect = pygame.Rect(tx - 240, ty, 240, 48)
-            pygame.draw.rect(pv, (118, 126, 136), car_rect)
-            pygame.draw.rect(pv, (168, 178, 188), (car_rect.x + 2, car_rect.y + 2, car_rect.w - 4, 12))
-            for wx in range(car_rect.x + 14, car_rect.right - 24, 34):
-                pygame.draw.rect(pv, (255, 226, 136), (wx, car_rect.y + 18, 22, 14))
-            pygame.draw.rect(pv, (255, 244, 186), (car_rect.right - 6, car_rect.y + 14, 8, 20))
-            pygame.draw.rect(pv, OUTLINE, car_rect, 2)
+            warn_y = (356 if self.arena.variant == "BOSS" else 326) - cy
+            pygame.draw.rect(pv, col, (0, int(warn_y), VIRTUAL_W, 3))
+        if self.train_active and not self.boss_intro.active:
+            if not self._subway_train_loaded:
+                self._subway_train_loaded = True
+                tp = Path(__file__).resolve().parent / "assets" / "biomes" / "subway_train_top.png"
+                if tp.exists():
+                    img = pygame.image.load(str(tp))
+                    try:
+                        img = img.convert_alpha()
+                    except pygame.error:
+                        pass
+                    self._subway_train_spr = img
+            ty = int((364 if self.arena.variant == "BOSS" else 342) - cy)
+            if self._subway_train_spr is not None:
+                tx = int(self.train_x - self._subway_train_spr.get_width() - cx)
+                pv.blit(self._subway_train_spr, (tx, ty))
+            else:
+                tx = int(self.train_x - cx)
+                car_rect = pygame.Rect(tx - 600, ty + 4, 600, 44)
+                pygame.draw.rect(pv, (206, 212, 222), car_rect)
+                pygame.draw.rect(pv, (196, 52, 54), (car_rect.x, car_rect.bottom - 8, car_rect.w, 8))
+                pygame.draw.rect(pv, OUTLINE, car_rect, 2)
 
         # Frost Base Blizzard slanted snow streaks!
         if self.blizzard_active > 0:
@@ -4266,7 +4281,7 @@ class DeadSectorGame:
                 self.dynamites.append(DynamiteStick(self.player.x + 92, self.player.y - 18, 0.0, 0.0, 12.0, 20.0, 0.6))
             elif b.id == "subway":
                 self.train_active = True
-                self.train_x = self.player.x + 190
+                self.train_x = self.player.x + 420
                 if self.arena.water_puddles:
                     self.arena.water_puddles[0].electrified_timer = 2.0
 
