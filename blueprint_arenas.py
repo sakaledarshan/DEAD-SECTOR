@@ -190,8 +190,8 @@ def _bp_biolab(arena: Arena, assets, rng: random.Random) -> None:
 # ---------------------------------------------------------------------------
 
 def _bp_bayou(arena: Arena, assets, rng: random.Random) -> None:
-    # Entire swamp is wading water EXCEPT the wooden boardwalk piers & central deck!
-    arena.hazards.append(HazardZone(pygame.Rect(0, 0, WORLD_W, WORLD_H), "water", 0.0, 0.56))
+    # Water wading, slowing, splashes & dry boardwalk checks are driven by `water_deck_rects`
+    # and `arena.is_in_water()` (never put a full-map "water" HazardZone here).
     decks = [
         _r(0, 236, 960, 72),     # main horizontal bridge
         _r(424, 0, 112, 544),    # main vertical bridge

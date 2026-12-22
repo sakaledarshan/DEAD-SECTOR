@@ -1740,8 +1740,12 @@ class DeadSectorGame:
         # Hazard check on player
         p_slow = 1.0
         for hz in self.arena.hazards:
+            if hz.kind == "water":
+                continue
             if hz.rect.collidepoint(p.x, p.y):
                 p_slow = min(p_slow, hz.slow)
+                if hz.dps <= 0.0:
+                    continue
                 p.hazard_tick += dt
                 if p.hazard_tick >= 0.72 and p.dash_timer <= 0:
                     p.hazard_tick = 0.0
@@ -2187,12 +2191,16 @@ class DeadSectorGame:
                         self._on_enemy_killed(e)
                         continue
             for hz in self.arena.hazards:
+                if hz.kind == "water":
+                    continue
                 if hz.rect.collidepoint(e.x, e.y):
                     if hz.kind == "acid" and e.spec.acid_immune:
                         continue
                     if hz.kind == "shock" and e.kind == "electro_brute":
                         continue
                     slow = min(slow, hz.slow)
+                    if hz.dps <= 0.0:
+                        continue
                     e.hazard_tick += dt
                     if e.hazard_tick >= 0.6:
                         e.hazard_tick = 0.0
