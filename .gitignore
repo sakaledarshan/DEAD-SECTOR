@@ -7,5 +7,6 @@ save_data.json
 highscore.json
 snapshots/
 *.log
+*.zip
 .DS_Store
 Thumbs.db
